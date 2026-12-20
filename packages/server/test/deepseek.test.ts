@@ -364,22 +364,19 @@ describe('stage gating', () => {
     expect(r.status).toBe(409);
     expect(r.body.error).toBe('review_failed');
     expect(r.body.stage).toBe('hypothesis');
-    expect(r.body.review).toMatchObject({ passed: false, source: 'ai' });
-    expect(r.body.review.feedbackQuestions).toEqual(['How does your prediction link what you change to what you measure?']);
-    expect(r.body.messages[0]).toMatchObject({ role: 'tutor', provider: 'deepseek', stage: 'hypothesis' });
+    expect(r.body.review).toMatchObject({ passed: false, source: 'heuristic' });
+    expect(r.body.review.feedbackQuestions[0]).toMatch(/lamp|bubbles|look at/i);
+    expect(r.body.messages[0]).toMatchObject({ role: 'tutor', stage: 'hypothesis' });
+    expect(r.body.messages[0].text.startsWith('Not yet.')).toBe(true);
     expect(JSON.stringify(r.body.messages)).not.toMatch(/light intensity increases/);
     expect(JSON.stringify(r.body.messages)).not.toMatch(/Example answer/);
-    const review = c.ds.completions()[0].body;
-    expect(review.messages[0].content).toMatch(/quality checker/);
-    expect(review.messages[0].content).toMatch(/S1 to S2/);
-    expect(review.messages[0].content).toMatch(/if the carbon dioxide is needed for the photosynthesis rate increase/);
-    expect(review.messages[0].content).toMatch(/Do not demand "faster", "slower"/);
-    expect(review.max_tokens).toBeLessThanOrEqual(250);
+    expect(JSON.stringify(r.body.messages)).not.toMatch(/\bGood\b/);
+    expect(c.ds.completions()).toHaveLength(0);
     // The verdict is stored with the session; the same answer is not re-sent to DeepSeek.
     const again = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'variables' });
     expect(again.status).toBe(409);
     expect(again.body.session.failedChecks.hypothesis).toBe(2);
-    expect(c.ds.completions()).toHaveLength(1);
+    expect(c.ds.completions()).toHaveLength(0);
     expect((await c.agent.get(`/api/sessions/${id}`)).body.session.currentStage).toBe('theme');
   });
 
@@ -392,9 +389,8 @@ describe('stage gating', () => {
     expect((await c.put(`/api/sessions/${id}/progress`, { currentStage: 'variables' })).status).toBe(200);
     expect(c.ds.completions()).toHaveLength(0);
     await c.put(`/api/sessions/${id}/stages/hypothesis`, { value: WEAK_HYPOTHESIS });
-    c.ds.reply({ content: { passed: false, feedbackQuestions: ['What will you look at?'] } });
     expect((await c.put(`/api/sessions/${id}/progress`, { currentStage: 'variables' })).status).toBe(409);
-    expect(c.ds.completions()).toHaveLength(1);
+    expect(c.ds.completions()).toHaveLength(0);
   });
 
   it('passes the carbon-dioxide sentence even if the model would reject it', async () => {
@@ -453,9 +449,8 @@ describe('stage gating', () => {
     c.ds.reply({ status: 500 }, { status: 500 });
     const r = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'variables' });
     expect(r.status).toBe(409);
-    expect(r.body.review).toMatchObject({ passed: false, source: 'heuristic', fallbackReason: 'unavailable' });
-    expect(r.body.note).toMatch(/not available/);
-    expect(r.body.messages[0].text).toMatch(/built-in checks/);
+    expect(r.body.review).toMatchObject({ passed: false, source: 'heuristic' });
+    expect(r.body.messages[0].text.startsWith('Not yet.')).toBe(true);
 
     const good = await c.session();
     await fill(c, good, 'hypothesis');
@@ -464,7 +459,7 @@ describe('stage gating', () => {
     expect(ok.status).toBe(200);
     expect(ok.body.session.stageReviews.hypothesis).toMatchObject({ passed: true, source: 'heuristic' });
     expect(ok.body.session.stageReviews.hypothesis.fallbackReason).toBeUndefined();
-    expect(c.ds.completions()).toHaveLength(2);
+    expect(c.ds.completions()).toHaveLength(0);
   });
 
   it('uses the built-in checks when over budget', async () => {
@@ -474,7 +469,7 @@ describe('stage gating', () => {
     await fill(c, id, 'hypothesis', { hypothesis: WEAK_HYPOTHESIS });
     const r = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'variables' });
     expect(r.status).toBe(409);
-    expect(r.body.session.stageReviews.hypothesis).toMatchObject({ passed: false, source: 'heuristic', fallbackReason: 'budget' });
+    expect(r.body.session.stageReviews.hypothesis).toMatchObject({ passed: false, source: 'heuristic' });
     expect(c.ds.completions()).toHaveLength(0);
 
     const good = await c.session();
@@ -505,7 +500,7 @@ describe('stage gating', () => {
     await fill(c, id, 'hypothesis', { hypothesis: WEAK_HYPOTHESIS });
     const r = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'variables' });
     expect(r.status).toBe(409);
-    expect(r.body.review).toMatchObject({ source: 'heuristic', fallbackReason: 'not_configured' });
+    expect(r.body.review).toMatchObject({ source: 'heuristic', passed: false });
     expect(r.body.review.feedbackQuestions.length).toBeGreaterThan(0);
     expect(r.body.review.feedbackQuestions.length).toBeLessThanOrEqual(3);
     expect(c.ds.calls).toHaveLength(0);
@@ -588,16 +583,15 @@ describe('stage gating', () => {
     const boxes = r.body.session.stageReviews.variables.boxes;
     expect(boxes).toHaveLength(4);
     expect(boxes.find((b: { id: string }) => b.id === 'independent')).toMatchObject({ passed: true, source: 'heuristic' });
-    expect(boxes.find((b: { id: string }) => b.id === 'dependent')).toMatchObject({ passed: false, source: 'ai', question: 'What will you look at?' });
+    expect(boxes.find((b: { id: string }) => b.id === 'dependent')).toMatchObject({ passed: false, source: 'heuristic' });
     const failedReply = `${r.body.messages[0].text} ${r.body.messages[0].questions.join(' ')}`;
     expect(r.body.messages[0].text.startsWith('Not yet.')).toBe(true);
     expect(failedReply).not.toMatch(/\bGood\b/);
-    expect(c.ds.completions()).toHaveLength(1);
-    expect(c.ds.completions()[0].body.messages[1].content).toMatch(/dependent variable/);
-    expect(c.ds.completions()[0].body.messages[1].content).toMatch(/Rate of photosynthesis/);
+    expect(failedReply).toMatch(/bubbles|look at/i);
+    expect(c.ds.completions()).toHaveLength(0);
     const again = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'apparatus' });
     expect(again.status).toBe(409);
-    expect(c.ds.completions()).toHaveLength(1);
+    expect(c.ds.completions()).toHaveLength(0);
   });
 
   it('a failed card reply does not contain Good, even if the model praises it', async () => {
@@ -615,13 +609,14 @@ describe('stage gating', () => {
         ],
       },
     });
-    c.ds.reply({ content: { passed: false, feedbackQuestions: ['Good. You will look at pizza?'] } });
+    c.ds.reply({ content: { passed: true, feedbackQuestions: ['Good. You will look at pizza?'] } });
     const r = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'apparatus' });
     expect(r.status).toBe(409);
     const box = r.body.session.stageReviews.variables.boxes.find((b: { id: string }) => b.id === 'dependent');
     expect(box.passed).toBe(false);
     expect(box.question).not.toMatch(/\bGood\b/);
     expect(box.question).not.toMatch(/pizza/i);
+    expect(c.ds.completions()).toHaveLength(0);
     const reply = r.body.messages[0];
     expect(reply.text.startsWith('Not yet.')).toBe(true);
     expect(`${reply.text} ${reply.questions.join(' ')}`).not.toMatch(/\bGood\b/);
@@ -640,8 +635,8 @@ describe('stage gating', () => {
     const reply = r.body.messages.at(-1);
     expect(reply.hintLevel).toBe(1);
     expect(`${reply.text} ${reply.questions.join(' ')}`).not.toMatch(/\bGood\b/);
-    expect(reply.text).toMatch(/made a start|Think about/);
-    expect(c.ds.completions()[0].body.messages[0].content).toMatch(/The word Good must not appear/);
+    expect(reply.questions.join(' ')).toMatch(/change|look at/i);
+    expect(c.ds.completions()).toHaveLength(0);
   });
 
   it('the demo tutor does not say Good about a stage that has not passed', async () => {
@@ -674,10 +669,10 @@ describe('stage gating', () => {
     const r = await c.put(`/api/sessions/${id}/progress`, { currentStage: 'apparatus' });
     expect(r.status).toBe(409);
     const boxes = r.body.session.stageReviews.variables.boxes;
-    expect(boxes.find((b: { id: string }) => b.id === 'independent').fallbackReason).toBe('unavailable');
+    expect(boxes.find((b: { id: string }) => b.id === 'independent').passed).toBe(false);
     expect(boxes.find((b: { id: string }) => b.id === 'dependent').source).toBe('heuristic');
-    expect(boxes.find((b: { id: string }) => b.id === 'dependent').fallbackReason).toBe('unavailable');
-    expect(c.ds.completions()).toHaveLength(2);
+    expect(boxes.find((b: { id: string }) => b.id === 'dependent').passed).toBe(false);
+    expect(c.ds.completions()).toHaveLength(0);
     expect(r.body.session.plan.variables.independent).toBe('nice stuff');
   });
 });

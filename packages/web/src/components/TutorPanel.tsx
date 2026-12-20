@@ -51,7 +51,7 @@ function HintChoices({
 }
 
 export function TutorPanel({ stage, onClose, headingId }: { stage: AppStage; onClose?: () => void; headingId: string }) {
-  const { session, setChat, flush, plan, update } = useSession();
+  const { session, setChat, flush, plan, update, applyServer } = useSession();
   const status = useProviderStatus();
   const [text, setText] = useState('');
   const gate = useRequestGate();
@@ -71,7 +71,8 @@ export function TutorPanel({ stage, onClose, headingId }: { stage: AppStage; onC
     try {
       await flush();
       const res = await api.chat(session.id, req);
-      setChat((chat) => [...chat, ...res.messages]);
+      if (res.session) applyServer(res.session);
+      else setChat((chat) => [...chat, ...res.messages]);
       if (res.messages.some((m) => m.role === 'tutor' && m.fallback === 'budget') && usesRealAi(status)) {
         void refreshProviderStatus();
       }

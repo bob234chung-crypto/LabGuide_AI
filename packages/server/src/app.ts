@@ -14,6 +14,7 @@ import {
   hasSafetyBlock,
   isAppStageUnlocked,
   isReviewedStage,
+  goodCardReply,
   notYetReply,
   reviewsNeededFor,
   safetyChecklist,
@@ -22,7 +23,6 @@ import {
   themeTitle,
   validatePlan,
   PLAN_STAGES,
-  STAGE_TITLES,
   type AppStage,
   type ChatRequest,
   type Diagram,
@@ -69,6 +69,24 @@ import { Vault } from './vault.js';
 
 const newId = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 const now = () => new Date().toISOString();
+
+function answerText(plan: Session['plan'], stage: ReviewedStage, boxId: string): string {
+  if (stage === 'hypothesis') return plan.hypothesis;
+  if (boxId === 'independent') return plan.variables.independent;
+  if (boxId === 'dependent') return plan.variables.dependent;
+  const control = plan.variables.controlled.find((c) => c.id === boxId);
+  if (control) return control.text;
+  if (stage === 'apparatus') return plan.apparatus.justifications[boxId] ?? '';
+  return plan.procedure.find((s) => s.id === boxId)?.text ?? '';
+}
+
+function checkPassKind(stage: ReviewedStage, boxId: string): 'hypothesis' | 'independent' | 'dependent' | 'controlled' | 'justification' | 'step' {
+  if (stage === 'hypothesis') return 'hypothesis';
+  if (boxId === 'independent' || boxId === 'dependent') return boxId;
+  if (stage === 'apparatus') return 'justification';
+  if (stage === 'procedure') return 'step';
+  return 'controlled';
+}
 
 type Handler = (req: Request, res: Response) => unknown;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => {
@@ -544,6 +562,32 @@ export function createApp(
 
       const validation = validatePlan(s.plan);
       const diagramChecks = s.workingDiagram ? checkDiagram(s.workingDiagram.scene, s.plan) : [];
+      // Check my work uses the same card review as Next, so the two cannot disagree.
+      if (type === 'check' && isReviewedStage(stage) && stage !== 'summary' && validation.stages[stage].complete) {
+        const { review, message } = await reviewStage(req, s, stage, validation, Date.now() + AI_WORK_BUDGET_MS);
+        let reply = message;
+        if (review.passed) {
+          const boxes = review.boxes ?? [];
+          const text =
+            boxes.length === 1
+              ? goodCardReply(checkPassKind(stage, boxes[0].id), answerText(s.plan, stage, boxes[0].id))
+              : 'Good. Every card on this stage is ready.';
+          reply = {
+            id: newId('msg'),
+            role: 'tutor',
+            stage,
+            kind: 'praise',
+            text,
+            questions: [],
+            demo: false,
+            provider: review.source === 'ai' ? 'deepseek' : 'rules',
+            createdAt: now(),
+          };
+          s.chat.push(reply);
+        }
+        touch(req, s);
+        return res.json({ messages: reply ? [reply] : [], ...sessionPayload(s) });
+      }
       try {
         const { draft, demo, provider, fallback } = await providers.sendTurn(db(req),
           {

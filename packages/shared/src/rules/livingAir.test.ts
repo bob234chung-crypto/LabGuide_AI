@@ -124,7 +124,11 @@ describe('starch and oxygen pass bar', () => {
     p.theme.theme = 'light-needed';
     p.apparatus.selected = ['leaf', 'foil-strip'];
     expect(validatePlan(p).stages.apparatus.issues.some((i) => i.ruleId === 'apparatus_no_measuring')).toBe(false);
+    expect(validatePlan(p).stages.apparatus.complete).toBe(false);
+    p.apparatus.selected = ['leaf', 'foil-strip', 'iodine-solution'];
     expect(validatePlan(p).stages.apparatus.complete).toBe(true);
+    p.apparatus.selected = ['safety-goggles', 'bunsen-burner'];
+    expect(validatePlan(p).stages.apparatus.complete).toBe(false);
 
     p.theme.theme = 'photosynthesis';
     p.apparatus.selected = ['pondweed', 'beaker'];
@@ -145,6 +149,8 @@ describe('living-things safety rules', () => {
 
     p.apparatus.selected = ['alcohol-tube', 'bunsen-burner', 'safety-goggles', 'tongs'];
     p.procedure = [{ id: 's1', text: 'Turn the Bunsen burner off and move it away. Warm the alcohol in a hot water bath.' }];
+    expect(detectPlanHazards(p).some((b) => b.ruleId === 'ethanol_flame')).toBe(false);
+    p.procedure = [{ id: 's1', text: 'Warm the alcohol in a hot water bath with the Bunsen burner off.' }];
     expect(detectPlanHazards(p).some((b) => b.ruleId === 'ethanol_flame')).toBe(false);
   });
 

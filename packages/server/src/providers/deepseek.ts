@@ -68,6 +68,11 @@ STILL FAIL. Do not relax these:
 - an empty answer
 - "I don't know", "idk", or no real idea
 - text that is not about the experiment
+- a hypothesis that does not name what they change and what they look at, such as "plants like light"
+- an independent card that changes two things, such as "light and water"
+- a controlled card that is vague or off topic, such as "keep things same" or "the weather is nice"
+- an apparatus reason that is not about the test, such as "I like it"
+- a procedure step that does not say a real job, such as "write what happened"
 - anything unsafe
 
 Safety rules are never relaxed. If the text is unsafe, fail it.

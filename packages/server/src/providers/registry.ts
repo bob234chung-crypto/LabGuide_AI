@@ -1,10 +1,14 @@
 import {
   answerBoxes,
+  apparatusListQuestion,
   boxAnswerKey,
+  boxKindForHint,
   containsGood,
   FIXED_CARD_FAILS,
+  hardCardFail,
   heuristicBoxReview,
   heuristicStageReview,
+  practicalHint,
   type AnswerBox,
   type BoxReview,
   type ReplyFallback,
@@ -178,6 +182,28 @@ export class ProviderRegistry {
         hintLevel: ctx.request.type === 'hint' ? ctx.hintLevel : undefined,
       });
 
+    // Hints 1 and 2 are fixed questions for this practical. The model does not write them.
+    if (ctx.request.type === 'hint' && (ctx.hintLevel === 1 || ctx.hintLevel === 2) && !ruleSafetyReply(ctx)) {
+      const boxId = ctx.request.type === 'hint' ? ctx.request.boxId : undefined;
+      const box =
+        boxId && (ctx.stage === 'hypothesis' || ctx.stage === 'variables' || ctx.stage === 'apparatus' || ctx.stage === 'procedure')
+          ? boxKindForHint(ctx.stage, boxId, ctx.plan)
+          : null;
+      const hint = practicalHint(ctx.plan, ctx.stage, ctx.hintLevel, box);
+      return {
+        draft: stamp(
+          validateTutorDraft({
+            kind: 'hint',
+            hintLevel: ctx.hintLevel,
+            text: hint.text,
+            questions: hint.questions,
+          }),
+        ),
+        demo: provider.demo,
+        provider: provider.demo ? 'demo' : 'rules',
+      };
+    }
+
     // Hint 3 is three choices from the lesson brief. The model does not write them.
     if (ctx.request.type === 'hint' && ctx.hintLevel === 3 && !ruleSafetyReply(ctx)) {
       const choices = hintChoices(ctx.plan.theme.theme, ctx.stage);
@@ -269,6 +295,7 @@ export class ProviderRegistry {
     deadline: number,
   ): Promise<BoxReviewResult> {
     const boxes = answerBoxes(ctx.plan, ctx.stage);
+    const listQuestion = ctx.stage === 'apparatus' ? apparatusListQuestion(ctx.plan) : null;
     const lessonText = formatLesson(ctx.plan.theme.theme, ctx.stage);
     const provider = this.active(store);
     const theme = ctx.plan.theme.theme;
@@ -314,7 +341,7 @@ export class ProviderRegistry {
         continue;
       }
       const fixedQuestion = easy.feedbackQuestions[0] ?? '';
-      if (FIXED_CARD_FAILS.has(fixedQuestion)) {
+      if (FIXED_CARD_FAILS.has(fixedQuestion) || hardCardFail(ctx.plan, box)) {
         out.push({ id: box.id, passed: false, question: fixedQuestion, source: 'heuristic', answerKey: key, reviewedAt });
         continue;
       }
@@ -357,8 +384,8 @@ export class ProviderRegistry {
     }
 
     const failed = out.filter((b) => !b.passed);
-    const passed = boxes.length === 0 || failed.length === 0;
-    const feedbackQuestions = [...new Set(failed.map((b) => b.question).filter(Boolean))].slice(0, 3);
+    const passed = !listQuestion && (boxes.length === 0 || failed.length === 0);
+    const feedbackQuestions = [...new Set([listQuestion, ...failed.map((b) => b.question)].filter(Boolean) as string[])].slice(0, 3);
     const failedHeuristic = failed.some((b) => b.source === 'heuristic');
     const source = !failedHeuristic && out.some((b) => b.source === 'ai') ? 'ai' : 'heuristic';
     const fallbackReason = passed ? undefined : failed.find((b) => b.fallbackReason)?.fallbackReason;

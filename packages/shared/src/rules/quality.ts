@@ -1,5 +1,15 @@
 import { apparatusName, getApparatus } from '../apparatus.js';
 import type { AnswerBox, Plan, ReviewedStage, ThemeId } from '../types.js';
+import {
+  dummyReason,
+  missingApparatus,
+  missingCoreApparatus,
+  missingForBox,
+  namesTwoChanges,
+  twoChangesQuestion,
+  vagueControl,
+  vagueStep,
+} from './guide.js';
 import { normalise } from './text.js';
 
 /** Words that place a sentence on a theme's topic. Also used to spot answers written by a model. */
@@ -80,12 +90,27 @@ function starchPractical(theme: ThemeId | null, text: string): boolean | null {
   };
   const words = theme ? factor[theme] : undefined;
   if (!words) return null;
-  return /\bstarch\b/i.test(text) && words.test(text);
+  const looks = /\b(starch|colour|color|leaf|leaves|iodine|blue-black|brown)\b/i.test(text);
+  return looks && words.test(text);
 }
 const NON_ANSWER =
   /^(i\s*do\s*n['’]?t\s*know|i\s*dont\s*know|idk|no\s*idea|dunno|not\s*sure|i'?m\s*not\s*sure|i\s*am\s*not\s*sure|unsure|no|yes|ok|okay|n\/?a|none|nil|nothing|don'?t\s*know|\?+)$/i;
 const EMPTY_CONTROL = /^(everything|all|same|the same|nothing|none|everything else|all the same|other things|n\/?a)$/i;
-const FILLER = new Set(['useful', 'helpful', 'good', 'nice', 'important', 'needed', 'okay', 'thing', 'stuff', 'because']);
+const FILLER = new Set(['useful', 'helpful', 'good', 'nice', 'important', 'needed', 'okay', 'thing', 'stuff', 'because', 'like', 'love', 'want']);
+const KEEP_WORDS =
+  /\b(same|time|temperature|amount|size|water|plant|leaf|leaves|pondweed|potato|sugar|iodine|tile|light|lamp|distance)\b/i;
+const CHANGE_FACTOR: Partial<Record<ThemeId, RegExp>> = {
+  photosynthesis: /\b(light|lamp|distance|carbon dioxide|co2|temperature|warm|hydrogencarbonate)\b/i,
+  enzyme: /\b(temperature|warm|heat|ph|amount)\b/i,
+  dissolving: /\b(temperature|warm|stir|particle|size|sugar|salt)\b/i,
+  insulation: /\b(wool|foil|wrap|newspaper|layers|thickness|lid|material)\b/i,
+  'iodine-starch': /\b(starch|water|spot)\b/i,
+  'leaf-starch': /\b(leaf|leaves|green)\b/i,
+  'oxygen-plant': /\b(plant|light|water plant)\b/i,
+  'light-needed': /\b(light|dark|foil|cover|covered|sunlight|sun)\b/i,
+  'chlorophyll-needed': /\b(chlorophyll|green|white|variegated|pale)\b/i,
+  'carbon-dioxide-needed': /carbon dioxide|\bco2\b|\bair\b/i,
+};
 
 export interface QualityResult {
   passed: boolean;
@@ -143,10 +168,11 @@ function namesChangeAndLook(plan: Plan, text: string): boolean {
 
 function hypothesisQuestions(plan: Plan): string[] {
   const text = plan.hypothesis.trim();
-  if (!text || isNonAnswer(text)) return ['What will you change, and what will you look at?'];
-  if (!onTopic(plan, text)) return ['How does your idea fit this experiment?'];
-  if (VAGUE.test(text) && !LOOK_AT.test(text)) return ['What will you look at in your test?'];
-  if (!namesChangeAndLook(plan, text)) return ['What will you change, and what will you look at?'];
+  const box: AnswerBox = { id: 'hypothesis', label: 'hypothesis', text, kind: 'hypothesis' };
+  if (!text || isNonAnswer(text)) return [missingForBox(plan, box)];
+  if (!onTopic(plan, text)) return [missingForBox(plan, box)];
+  if (VAGUE.test(text) && !LOOK_AT.test(text)) return [missingForBox(plan, box)];
+  if (!namesChangeAndLook(plan, text)) return [missingForBox(plan, box)];
   return [];
 }
 
@@ -156,13 +182,19 @@ function variablesQuestions(plan: Plan): string[] {
   const iv = v.independent.trim();
   const dv = v.dependent.trim();
   if (isNonAnswer(iv) || isNonAnswer(dv)) {
-    q.push('What will you change, and what will you look at?');
-  } else if (!aboutExperiment(plan, iv) || !aboutExperiment(plan, dv)) {
-    q.push('How do these fit your experiment?');
+    q.push(missingForBox(plan, { id: 'independent', label: 'independent', text: iv, kind: 'independent' }));
+  } else if (namesTwoChanges(iv)) {
+    q.push(twoChangesQuestion());
+  } else if (!independentOk(plan, iv) || !aboutExperiment(plan, dv) || VAGUE.test(dv)) {
+    q.push(
+      !independentOk(plan, iv)
+        ? missingForBox(plan, { id: 'independent', label: 'independent', text: iv, kind: 'independent' })
+        : missingForBox(plan, { id: 'dependent', label: 'dependent', text: dv, kind: 'dependent' }),
+    );
   }
   const controls = v.controlled.map((c) => c.text.trim()).filter(Boolean);
-  if (controls.some((c) => isNonAnswer(c) || EMPTY_CONTROL.test(c) || contentWords(c).length === 0)) {
-    q.push('Which things will you keep the same? Can you name one?');
+  if (controls.some((c) => isNonAnswer(c) || EMPTY_CONTROL.test(c) || vagueControl(c) || !controlOk(plan, c) || contentWords(c).length === 0)) {
+    q.push(missingForBox(plan, { id: 'controlled', label: 'controlled', text: '', kind: 'controlled' }));
   }
   if (v.controlled.slice(CONTROL_BASE).some((c) => !c.text.trim())) q.push(EXTRA_EMPTY);
   const seen = new Set<string>();
@@ -179,27 +211,47 @@ function variablesQuestions(plan: Plan): string[] {
 }
 
 function justificationOk(text: string): boolean {
-  if (!text.trim() || isNonAnswer(text)) return false;
+  if (!text.trim() || isNonAnswer(text) || dummyReason(text)) return false;
   const words = contentWords(text).filter((w) => !FILLER.has(w));
   if (words.length > 0) return true;
   return /\b(time|count|hold|heat|see|read|measure|measures|measuring|light|water|gas)\b/i.test(text);
 }
 
+function controlOk(plan: Plan, text: string): boolean {
+  if (vagueControl(text) || EMPTY_CONTROL.test(normalise(text))) return false;
+  if (onTopic(plan, text) || LOOK_AT.test(text) || KEEP_WORDS.test(text)) return true;
+  return contentWords(text).length >= 1 && topicWords(plan).length === 0;
+}
+
+function independentOk(plan: Plan, text: string): boolean {
+  if (isNonAnswer(text) || namesTwoChanges(text)) return false;
+  const factor = plan.theme.theme ? CHANGE_FACTOR[plan.theme.theme] : undefined;
+  if (factor) return factor.test(text);
+  return aboutExperiment(plan, text);
+}
+
 function apparatusQuestions(plan: Plan): string[] {
   const q: string[] = [];
+  if (missingCoreApparatus(plan)) q.push(missingApparatus(plan));
   const measuring = plan.apparatus.selected.filter((id) => getApparatus(id)?.measuring);
   for (const id of measuring) {
     const j = (plan.apparatus.justifications[id] ?? '').trim();
-    if (!justificationOk(j)) q.push(`What will you use the ${apparatusName(id).toLowerCase()} for?`);
+    if (!justificationOk(j)) q.push(missingForBox(plan, { id, label: 'reason', text: j, kind: 'justification' }));
+  }
+  for (const id of plan.apparatus.selected) {
+    const j = (plan.apparatus.justifications[id] ?? '').trim();
+    if (j && !justificationOk(j)) q.push(missingForBox(plan, { id, label: 'reason', text: j, kind: 'justification' }));
   }
   return q;
 }
 
 function procedureQuestions(plan: Plan): string[] {
   const steps = plan.procedure.map((s) => s.text.trim()).filter(Boolean);
-  if (steps.length === 0 || steps.every(isNonAnswer)) return ['What will you do first in your test?'];
+  const box: AnswerBox = { id: 'step', label: 'step', text: '', kind: 'step' };
+  if (steps.length === 0 || steps.every(isNonAnswer)) return [missingForBox(plan, box)];
+  if (steps.some((s) => vagueStep(s) || isNonAnswer(s))) return [missingForBox(plan, box)];
   const all = steps.join(' ');
-  if (!onTopic(plan, all) && !LOOK_AT.test(all)) return ['How do these steps fit your experiment?'];
+  if (!onTopic(plan, all) && !LOOK_AT.test(all)) return [missingForBox(plan, box)];
   return [];
 }
 
@@ -265,20 +317,19 @@ export function heuristicBoxReview(plan: Plan, box: AnswerBox): QualityResult {
     return { passed: questions.length === 0, feedbackQuestions: questions.slice(0, 1) };
   }
   if (box.kind === 'independent') {
-    if (isNonAnswer(text)) return fail('What is the one thing you will change?');
-    if (!aboutExperiment(plan, text)) return fail('How does this fit your experiment?');
+    if (namesTwoChanges(text)) return fail(twoChangesQuestion());
+    if (isNonAnswer(text) || !independentOk(plan, text)) return fail(missingForBox(plan, box));
     return { passed: true, feedbackQuestions: [] };
   }
   if (box.kind === 'dependent') {
-    if (isNonAnswer(text)) return fail('What will you look at?');
-    if (!aboutExperiment(plan, text)) return fail('What will you look at in your test?');
+    if (isNonAnswer(text) || VAGUE.test(text) || !aboutExperiment(plan, text)) return fail(missingForBox(plan, box));
     return { passed: true, feedbackQuestions: [] };
   }
   if (box.kind === 'controlled') {
     const index = plan.variables.controlled.findIndex((c) => c.id === box.id);
     if (!text) return fail(EXTRA_EMPTY);
-    if (isNonAnswer(text) || EMPTY_CONTROL.test(normalise(text)) || contentWords(text).length === 0) {
-      return fail(index >= CONTROL_BASE ? EXTRA_EMPTY : 'What will you keep the same? Can you name one thing?');
+    if (isNonAnswer(text) || EMPTY_CONTROL.test(normalise(text)) || vagueControl(text) || contentWords(text).length === 0) {
+      return fail(index >= CONTROL_BASE && !text ? EXTRA_EMPTY : missingForBox(plan, box));
     }
     const key = normalise(text);
     const earlier = [
@@ -292,15 +343,32 @@ export function heuristicBoxReview(plan: Plan, box: AnswerBox): QualityResult {
     const ivWords = contentWords(plan.variables.independent);
     const own = contentWords(text.replace(/^\s*(the\s+)?same\s+/i, ''));
     if (ivWords.length && own[0] === ivWords[0]) return fail(EXTRA_SECOND_CHANGE);
+    if (!controlOk(plan, text)) return fail(missingForBox(plan, box));
     return { passed: true, feedbackQuestions: [] };
   }
   if (box.kind === 'justification') {
-    if (!justificationOk(text)) return fail('What will you use this for?');
+    if (!justificationOk(text)) return fail(missingForBox(plan, box));
     return { passed: true, feedbackQuestions: [] };
   }
-  if (isNonAnswer(text) || text.split(/\s+/).length < 2) return fail('What do you do in this step?');
-  if (!aboutExperiment(plan, text) && !STEP_ACTION.test(text)) return fail('How does this step fit your experiment?');
+  if (isNonAnswer(text) || vagueStep(text) || text.split(/\s+/).length < 2) return fail(missingForBox(plan, box));
+  if (!aboutExperiment(plan, text) && !(STEP_ACTION.test(text) && onTopic(plan, text))) return fail(missingForBox(plan, box));
+  if (!onTopic(plan, text) && !LOOK_AT.test(text) && !STEP_ACTION.test(text)) return fail(missingForBox(plan, box));
   return { passed: true, feedbackQuestions: [] };
+}
+
+/** These fails stay failed. The model must not mark them Good. */
+export function hardCardFail(plan: Plan, box: AnswerBox): boolean {
+  const text = box.text.trim();
+  if (box.kind === 'hypothesis') return !heuristicBoxReview(plan, box).passed;
+  if (box.kind === 'independent') return namesTwoChanges(text) || !independentOk(plan, text);
+  if (box.kind === 'dependent') return isNonAnswer(text) || VAGUE.test(text) || !aboutExperiment(plan, text);
+  if (box.kind === 'controlled') return !heuristicBoxReview(plan, box).passed;
+  if (box.kind === 'justification') return !justificationOk(text);
+  return vagueStep(text) || isNonAnswer(text) || !heuristicBoxReview(plan, box).passed;
+}
+
+export function apparatusListQuestion(plan: Plan): string | null {
+  return missingCoreApparatus(plan) ? missingApparatus(plan) : null;
 }
 
 /**

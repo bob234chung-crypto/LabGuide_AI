@@ -148,7 +148,7 @@ describe('junior-form quality checks', () => {
     const weak = heuristicStageReview(p, 'hypothesis');
     expect(weak.passed).toBe(false);
     expect(weak.feedbackQuestions.join(' ')).not.toMatch(/If … then|As \[X\]|faster or slower/);
-    expect(weak.feedbackQuestions.every((q) => q.endsWith('?'))).toBe(true);
+    expect(weak.feedbackQuestions.join(' ')).toMatch(/look at|starch|leaf/i);
 
     p.hypothesis = 'If the light changes then the plant will do better.';
     const h = heuristicStageReview(p, 'hypothesis');

@@ -1,0 +1,304 @@
+import type { AnswerBox, AppStage, Plan, ReviewedStage, ThemeId } from '../types.js';
+import { apparatusName } from '../apparatus.js';
+import { normalise } from './text.js';
+
+/** Short page example for this practical. Not a full method. */
+export const PAGE_EXAMPLES: Record<Exclude<ThemeId, 'custom'>, string> = {
+  photosynthesis: 'If the lamp is closer, the pondweed makes more bubbles.',
+  enzyme: 'If the water is warmer, the reaction makes more foam.',
+  dissolving: 'If the water is warmer, the sugar dissolves faster.',
+  insulation: 'If I add more cotton wool, the water stays warm for longer.',
+  'iodine-starch': 'If the spot has starch, iodine turns it blue-black.',
+  'leaf-starch': 'A green leaf in the light has starch.',
+  'oxygen-plant': 'The water plant makes oxygen.',
+  'light-needed': 'Light is needed to make starch.',
+  'chlorophyll-needed': 'Chlorophyll is needed to make starch.',
+  'carbon-dioxide-needed': 'Carbon dioxide is needed to make starch.',
+};
+
+export function pageExample(theme: ThemeId | null | undefined, customTitle = ''): string {
+  if (!theme || theme === 'custom') {
+    const title = customTitle.trim() || 'this test';
+    return `If I change one thing in ${title}, the result I look at will change.`;
+  }
+  return PAGE_EXAMPLES[theme];
+}
+
+type Guide = {
+  change: string;
+  look: string;
+  keep: string;
+  firstStep: string;
+  laterStep: string;
+  tools: string;
+  reason: string;
+  heat?: string;
+};
+
+const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
+  photosynthesis: {
+    change: 'the lamp or the light',
+    look: 'the bubbles',
+    keep: 'the same pondweed, the same water or the same time',
+    firstStep: 'putting the pondweed in water',
+    laterStep: 'moving the lamp and counting the bubbles',
+    tools: 'pondweed, a lamp and a watch or a ruler',
+    reason: 'counting the bubbles or measuring the lamp',
+  },
+  enzyme: {
+    change: 'how warm the water is',
+    look: 'the foam',
+    keep: 'the same potato or the same peroxide',
+    firstStep: 'putting the potato in the peroxide',
+    laterStep: 'looking at the foam',
+    tools: 'potato, peroxide and a cylinder',
+    reason: 'seeing the foam',
+  },
+  dissolving: {
+    change: 'how warm the water is',
+    look: 'how long the sugar takes to dissolve',
+    keep: 'the same sugar or the same stirring',
+    firstStep: 'adding the sugar to the water',
+    laterStep: 'timing how long the sugar takes',
+    tools: 'a beaker, sugar and a watch',
+    reason: 'timing the sugar',
+  },
+  insulation: {
+    change: 'the cotton wool',
+    look: 'how warm the water stays',
+    keep: 'the same water or the same start warmth',
+    firstStep: 'wrapping the beaker',
+    laterStep: 'reading how warm the water is',
+    tools: 'a beaker, cotton wool and a thermometer',
+    reason: 'reading how warm the water is',
+  },
+  'iodine-starch': {
+    change: 'starch or water on the tile',
+    look: 'the colour of the iodine',
+    keep: 'the same iodine or the same tile',
+    firstStep: 'putting starch on one spot',
+    laterStep: 'adding iodine and looking at the colour',
+    tools: 'a tile and iodine',
+    reason: 'seeing the colour',
+  },
+  'leaf-starch': {
+    change: 'the green leaf you test',
+    look: 'the starch colour on the leaf',
+    keep: 'the same iodine or the same steps',
+    firstStep: 'boiling the leaf in water',
+    laterStep: 'warming the leaf in hot alcohol, then adding iodine',
+    tools: 'a leaf, alcohol and iodine',
+    reason: 'taking out the green colour or testing for starch',
+    heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+  },
+  'oxygen-plant': {
+    change: 'the water plant in the light',
+    look: 'the gas the plant makes',
+    keep: 'the same plant or the same bright light',
+    firstStep: 'putting the plant under the funnel',
+    laterStep: 'collecting the gas for the teacher to test',
+    tools: 'a water plant, a funnel and a tube',
+    reason: 'collecting the gas',
+  },
+  'light-needed': {
+    change: 'the light on the leaf',
+    look: 'the starch colour on the leaf',
+    keep: 'the same leaf or the same time',
+    firstStep: 'covering part of the leaf',
+    laterStep: 'leaving the leaf in the light, then testing for starch',
+    tools: 'a leaf, foil and iodine',
+    reason: 'stopping light or testing for starch',
+    heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+  },
+  'chlorophyll-needed': {
+    change: 'the green part and the white part of the leaf',
+    look: 'the starch colour on each part',
+    keep: 'the same leaf or the same light',
+    firstStep: 'leaving the leaf in the light',
+    laterStep: 'testing the leaf and comparing the green part and the white part',
+    tools: 'a spotted leaf and iodine',
+    reason: 'testing for starch',
+    heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+  },
+  'carbon-dioxide-needed': {
+    change: 'the carbon dioxide around one leaf',
+    look: 'the starch colour on each leaf',
+    keep: 'the same light',
+    firstStep: 'setting up one leaf in normal air',
+    laterStep: 'testing both leaves for starch',
+    tools: 'two leaves, soda lime and iodine',
+    reason: 'testing for starch',
+    heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+  },
+};
+
+function guideOf(plan: Plan): Guide {
+  const theme = plan.theme.theme;
+  if (theme && theme !== 'custom' && GUIDES[theme]) return GUIDES[theme];
+  return {
+    change: 'one thing in this test',
+    look: 'the result',
+    keep: 'the other things in this test',
+    firstStep: 'the first job in this test',
+    laterStep: 'the next job in this test',
+    tools: 'the things this test needs',
+    reason: 'this test',
+  };
+}
+
+/** One missing-piece line for this card, in student words. */
+export function missingForBox(plan: Plan, box: AnswerBox): string {
+  const g = guideOf(plan);
+  if (box.kind === 'hypothesis') return `Say what you change, such as ${g.change}, and what you look at, such as ${g.look}.`;
+  if (box.kind === 'independent') return `Name the one thing you change, such as ${g.change}.`;
+  if (box.kind === 'dependent') return `Say what you look at, such as ${g.look}.`;
+  if (box.kind === 'controlled') return `Name one thing you keep the same, such as ${g.keep}.`;
+  if (box.kind === 'justification') {
+    const name = apparatusName(box.id).toLowerCase();
+    return `Say what you use the ${name} for in this test, such as ${g.reason}.`;
+  }
+  return `Say what you do in this step, such as ${g.firstStep}.`;
+}
+
+export function missingApparatus(plan: Plan): string {
+  const g = guideOf(plan);
+  return `Add the things this test needs, such as ${g.tools}.`;
+}
+
+export function twoChangesQuestion(): string {
+  return 'A fair test changes only one thing. Name the one thing you change.';
+}
+
+export function dummyReasonQuestion(plan: Plan, itemId: string): string {
+  return missingForBox(plan, { id: itemId, label: 'reason', text: '', kind: 'justification' });
+}
+
+type HintPair = { text: string; questions: [string, string] };
+
+/** Hint 1 and hint 2 for this practical. The two hints never use the same questions. */
+export function practicalHint(
+  plan: Plan,
+  stage: AppStage,
+  level: 1 | 2,
+  box?: Pick<AnswerBox, 'id' | 'kind'> | null,
+): HintPair {
+  const g = guideOf(plan);
+  const kind = box?.kind;
+  if (stage === 'hypothesis' || kind === 'hypothesis') {
+    return level === 1
+      ? { text: 'Think about this practical.', questions: ['What do you change in this test?', `Can you name ${g.change}?`] }
+      : { text: 'Now think about the result.', questions: ['What do you look at to check your idea?', `Can you name ${g.look}?`] };
+  }
+  if (kind === 'independent') {
+    return level === 1
+      ? { text: 'A fair test changes only one thing.', questions: ['What is the one thing you change?', `Can you name ${g.change}?`] }
+      : { text: 'Keep the other things still.', questions: ['Does this card name only one change?', `What stays the same while you change ${g.change}?`] };
+  }
+  if (kind === 'dependent') {
+    return level === 1
+      ? { text: 'Think about what you can see.', questions: ['What do you look at in this test?', `Can you name ${g.look}?`] }
+      : { text: 'Name the result, not a feeling.', questions: [`Can you see or count ${g.look}?`, 'What tells you the test is done?'] };
+  }
+  if (kind === 'controlled') {
+    return level === 1
+      ? { text: 'This card is about what stays the same.', questions: ['What do you keep the same?', `Can you name ${g.keep}?`] }
+      : { text: 'Do not keep a second change.', questions: [`Does this card name something other than ${g.change}?`, 'What must stay the same so the test is fair?'] };
+  }
+  if (stage === 'variables') {
+    return level === 1
+      ? { text: 'A fair test changes only one thing.', questions: ['What is the one thing you change?', 'What do you look at?'] }
+      : { text: 'Now think about a fair test.', questions: ['What do you keep the same?', `Can you name ${g.keep}?`] };
+  }
+  if (stage === 'apparatus' || kind === 'justification') {
+    const heat = g.heat ? ` ${g.heat}` : '';
+    return level === 1
+      ? { text: `This test needs ${g.tools}.`, questions: ['Which of those things are on your list?', 'What is still missing?'] }
+      : { text: `Say the job of each item.${heat}`, questions: ['What do you use each item for?', `Is the job ${g.reason}?`] };
+  }
+  if (stage === 'procedure' || kind === 'step') {
+    const heat = g.heat ?? 'Write a real job, not only the result.';
+    return level === 1
+      ? { text: 'A classmate must be able to follow the step.', questions: ['What do you do first?', `Is the first job ${g.firstStep}?`] }
+      : { text: heat, questions: ['What do you do after that?', `Is a later job ${g.laterStep}?`] };
+  }
+  if (stage === 'safety') {
+    return level === 1
+      ? { text: 'Think about this school lab test.', questions: ['What could hurt you in this test?', 'What does your teacher do?'] }
+      : { text: g.heat ?? 'Think about eyes, heat and glass.', questions: ['What will you wear?', 'What stays away from a flame?'] };
+  }
+  return level === 1
+    ? { text: 'Think about this practical.', questions: ['What do you change?', `What do you look at, such as ${g.look}?`] }
+    : { text: 'Check the plan from start to end.', questions: ['Does each part talk about the same test?', `Do you keep ${g.keep}?`] };
+}
+
+const TWO_CHANGES = /\b(and|or|plus)\b/i;
+const CHANGE_BITS =
+  /\b(light|lamp|distance|water|temperature|warm|heat|carbon dioxide|co2|time|sugar|wool|foil|cover|covered|dark|chlorophyll|green|white|starch|iodine|plant|leaf|potato|peroxide|ph)\b/gi;
+
+/** True when the independent card names two things to change. */
+export function namesTwoChanges(text: string): boolean {
+  if (!TWO_CHANGES.test(text)) return false;
+  const hits = text.match(CHANGE_BITS) ?? [];
+  const uniq = new Set(hits.map((h) => h.toLowerCase()));
+  return uniq.size >= 2;
+}
+
+const VAGUE_KEEP =
+  /^(keep\s+)?(things?|everything|all|stuff|it|them)?\s*(the\s+)?same$|^(keep things same|keep things the same|same things|things same)$/i;
+const OFF_KEEP = /\b(weather|nice day|sunny day|pizza|football|lunch|weekend)\b/i;
+const DUMMY_REASON = /^(i\s+)?(like|love|want|need)?\s*(it|this|them)?\.?$|^(i like it|because i like it|it is nice|it's nice|its nice|cool|fun|good)\.?$/i;
+const VAGUE_STEP =
+  /^(write what happened|look at it( again)?|do the experiment( and look at it)?|see what happens|watch it|record the result)\.?$/i;
+
+export function vagueControl(text: string): boolean {
+  const t = normalise(text).replace(/[.!?]+$/g, '');
+  return VAGUE_KEEP.test(t) || OFF_KEEP.test(t);
+}
+
+export function dummyReason(text: string): boolean {
+  return DUMMY_REASON.test(normalise(text).replace(/[.!?]+$/g, ''));
+}
+
+export function vagueStep(text: string): boolean {
+  return VAGUE_STEP.test(normalise(text).replace(/[.!?]+$/g, ''));
+}
+
+/** Core items this practical cannot run without. Safety kit alone is not enough. */
+export const CORE_APPARATUS: Record<Exclude<ThemeId, 'custom'>, string[][]> = {
+  photosynthesis: [['pondweed'], ['lamp'], ['stopwatch', 'metre-rule']],
+  enzyme: [['potato-catalase'], ['hydrogen-peroxide'], ['measuring-cylinder', 'gas-syringe']],
+  dissolving: [['beaker'], ['stopwatch']],
+  insulation: [['beaker'], ['cotton-wool', 'aluminium-foil', 'bubble-wrap', 'newspaper'], ['thermometer']],
+  'iodine-starch': [['spotting-tile'], ['iodine-solution']],
+  'leaf-starch': [['leaf'], ['iodine-solution'], ['alcohol-tube', 'ethanol-tube']],
+  'oxygen-plant': [['water-plant'], ['filter-funnel'], ['test-tube', 'boiling-tube']],
+  'light-needed': [['leaf'], ['foil-strip'], ['iodine-solution']],
+  'chlorophyll-needed': [['variegated-leaf'], ['iodine-solution']],
+  'carbon-dioxide-needed': [['leaf'], ['soda-lime'], ['iodine-solution']],
+};
+
+export function missingCoreApparatus(plan: Plan): boolean {
+  const theme = plan.theme.theme;
+  if (!theme || theme === 'custom') return false;
+  const groups = CORE_APPARATUS[theme];
+  if (!groups) return false;
+  const selected = new Set(plan.apparatus.selected);
+  return groups.some((group) => !group.some((id) => selected.has(id)));
+}
+
+export function boxKindForHint(stage: ReviewedStage, boxId: string | undefined, plan: Plan): AnswerBox | null {
+  if (!boxId) return null;
+  if (stage === 'hypothesis') return { id: 'hypothesis', label: 'hypothesis', text: plan.hypothesis, kind: 'hypothesis' };
+  if (boxId === 'independent') return { id: 'independent', label: 'independent', text: plan.variables.independent, kind: 'independent' };
+  if (boxId === 'dependent') return { id: 'dependent', label: 'dependent', text: plan.variables.dependent, kind: 'dependent' };
+  if (plan.variables.controlled.some((c) => c.id === boxId)) {
+    const card = plan.variables.controlled.find((c) => c.id === boxId)!;
+    return { id: card.id, label: 'controlled', text: card.text, kind: 'controlled' };
+  }
+  if (stage === 'apparatus') {
+    return { id: boxId, label: 'reason', text: plan.apparatus.justifications[boxId] ?? '', kind: 'justification' };
+  }
+  const step = plan.procedure.find((s) => s.id === boxId);
+  if (step) return { id: step.id, label: 'step', text: step.text, kind: 'step' };
+  return null;
+}

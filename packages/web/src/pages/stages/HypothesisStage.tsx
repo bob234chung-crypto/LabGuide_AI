@@ -1,4 +1,4 @@
-import { hypothesisWritten } from '@labguide/shared';
+import { hypothesisWritten, pageExample } from '@labguide/shared';
 import { BoxResult } from '../../components/BoxResult';
 import { useSession } from '../../session';
 import { IssueList, SafetyBlocks } from '../../components/ui';
@@ -12,7 +12,7 @@ export function HypothesisStage() {
     <section className="stack" aria-labelledby="stage-h">
       <h1 id="stage-h">2. Write your hypothesis</h1>
       <p>
-        Write your idea as a sentence you can test. Say what you change and what you look at. Imperfect English is fine. For example: If the lamp is closer, the pondweed makes more bubbles.
+        Write your idea as a sentence you can test. Say what you change and what you look at. Imperfect English is fine. For example: {pageExample(plan.theme.theme, plan.theme.customTitle)}
       </p>
       <div className={`answer-card ${v.issues.some((i) => i.severity === 'safety_block') ? 'has-safety' : ''}`}>
         <div className="card-title">

@@ -8,6 +8,7 @@ import {
   type PlanValidation,
   type StageValidation,
 } from '../types.js';
+import { missingApparatus, missingCoreApparatus } from './guide.js';
 import { detectPlanHazards, safetyChecklist } from './hazards.js';
 import { normalise, wordCount } from './text.js';
 
@@ -106,7 +107,7 @@ function variablesStage(plan: Plan): StageValidation {
       stage: 'variables',
       severity: 'hint',
       field: 'dependent',
-      message: 'How will you measure your dependent variable? What unit will you use?',
+      message: 'What colour, count or other result will you look at?',
     });
   } else {
     praise.push('Good. Your dependent variable is something you can measure.');
@@ -141,7 +142,7 @@ function variablesStage(plan: Plan): StageValidation {
       stage: 'variables',
       severity: 'hint',
       field: 'independent',
-      message: 'Does your hypothesis talk about the same variable you change here?',
+      message: 'Does your idea say the same thing you change here?',
     });
   }
   return { stage: 'variables', complete: false, issues, praise };
@@ -170,13 +171,22 @@ function apparatusStage(plan: Plan): StageValidation {
     'chlorophyll-needed',
     'carbon-dioxide-needed',
   ]);
+  if (a.selected.length >= 2 && missingCoreApparatus(plan)) {
+    issues.push({
+      ruleId: 'apparatus_core',
+      stage: 'apparatus',
+      severity: 'info',
+      required: true,
+      message: missingApparatus(plan),
+    });
+  }
   if (a.selected.length >= 2 && measuring.length === 0 && !qualitative.has(plan.theme.theme ?? '')) {
     issues.push({
       ruleId: 'apparatus_no_measuring',
       stage: 'apparatus',
       severity: 'hint',
       required: true,
-      message: 'Which piece of apparatus will measure your dependent variable?',
+      message: 'What will you use to count or measure your result?',
     });
   }
   for (const id of measuring) {

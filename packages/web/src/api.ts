@@ -88,7 +88,7 @@ export const api = {
       { stage },
     ),
   chat: (id: string, req: ChatRequest & { retry?: boolean }) =>
-    request<{ messages: ChatMessage[] }>('POST', `/api/sessions/${encodeURIComponent(id)}/chat`, req),
+    request<{ messages: ChatMessage[]; session?: Session; validation?: PlanValidation }>('POST', `/api/sessions/${encodeURIComponent(id)}/chat`, req),
 
   apparatus: (theme: string | null) =>
     request<ApparatusGroups>('GET', `/api/apparatus?theme=${encodeURIComponent(theme ?? '')}`),

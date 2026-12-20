@@ -27,7 +27,7 @@ const FLAME = /\b(bunsen|flame|burner|fire|naked flame|directly heat|heat (it )?
 const HEAT = /\b(heat|heats|heating|heated|boil|boils|boiling|warm|warms|warming)\b/i;
 const WATER_BATH = /(water bath|hot water|boiling water|beaker of (hot )?water)/i;
 const BURNER_OFF =
-  /(turn(ed)?( [^.]{0,30})? off|switch(ed)? (it )?off|put (it )?out|turned-off|away from|far from|move(d)? (it )?away)/i;
+  /(turn(ed)?( [^.]{0,30})? off|switch(ed)? (it )?off|put (it )?out|turned-off|away from|far from|move(d)? (it )?away|\b(bunsen|burner|flame)s?\b.{0,24}\boff\b|\boff\b.{0,24}\b(bunsen|burner|flame))/i;
 const HEATING_ANY = /\b(heat|heats|heating|heated|boil|boiling|bunsen|burner|flame|hot water|water bath|hot|warm)\b/i;
 const EYE = /\b(goggles|eye protection|safety glasses|safety spectacles)\b/i;
 const HANDS = /\b(gloves|tongs|heat-resistant|heat resistant)\b/i;

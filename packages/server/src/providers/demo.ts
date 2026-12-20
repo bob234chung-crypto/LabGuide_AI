@@ -16,8 +16,8 @@ const GREETINGS: Record<AppStage, { text: string; questions: string[] }> = {
     questions: ['What will you change?', 'What will you measure?', 'What will you keep the same?'],
   },
   apparatus: {
-    text: 'Choose apparatus that measures precisely. Explain your important choices.',
-    questions: ['What will you use to measure your results?'],
+    text: 'Choose apparatus that this test needs. Explain your important choices.',
+    questions: ['What will you use to see your results?'],
   },
   procedure: {
     text: 'Write clear steps that a classmate could follow.',

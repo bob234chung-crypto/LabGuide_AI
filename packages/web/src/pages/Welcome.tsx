@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { STAGE_TITLES, type SessionSummary } from '@labguide/shared';
 import { api } from '../api';
-import { DemoBadge, ErrorState, Icon } from '../components/ui';
+import { AiBadge, DemoBadge, ErrorState, Icon } from '../components/ui';
+import { usesRealAi, useProviderStatus } from '../providerStatus';
 import { errorMessage } from '../session';
 
 function stageLabel(stage: SessionSummary['currentStage']): string {
@@ -18,6 +19,7 @@ export function Welcome() {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const status = useProviderStatus();
 
   async function load() {
     setError(null);
@@ -79,9 +81,15 @@ export function Welcome() {
             <li>Write your method and check it is safe.</li>
             <li>Build and label your diagram on the canvas.</li>
           </ol>
-          <p className="notice" style={{ marginTop: '0.75rem', marginBottom: 0 }}>
-            <DemoBadge /> This preview uses a simulated tutor. No real AI provider is connected.
-          </p>
+          {status && (
+            <p className="notice" style={{ marginTop: '0.75rem', marginBottom: 0 }}>
+              {usesRealAi(status) ? (
+                <><AiBadge /> The tutor asks questions. It does not write your answers.</>
+              ) : (
+                <><DemoBadge /> This preview uses a simulated tutor. No real AI provider is connected.</>
+              )}
+            </p>
+          )}
         </div>
       </section>
 
