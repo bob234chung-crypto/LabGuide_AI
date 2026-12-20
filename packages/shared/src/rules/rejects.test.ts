@@ -110,6 +110,46 @@ describe('rejected answers', () => {
     expect(`${proc.text} ${proc.questions.join(' ')}`).not.toMatch(/heat the alcohol with a flame/i);
   });
 
+  it('gives each weak procedure step its own Not yet line and later-step hints', () => {
+    const light = lightPlan();
+    light.procedure = [
+      { id: 's1', text: 'do the experiment and look at it' },
+      { id: 's2', text: 'look at it again' },
+      { id: 's3', text: 'write what happened' },
+    ];
+    const boxes = answerBoxes(light, 'procedure');
+    const q1 = heuristicBoxReview(light, boxes[0]).feedbackQuestions[0];
+    const q2 = heuristicBoxReview(light, boxes[1]).feedbackQuestions[0];
+    const q3 = heuristicBoxReview(light, boxes[2]).feedbackQuestions[0];
+    expect(heuristicBoxReview(light, boxes[0]).passed).toBe(false);
+    expect(heuristicBoxReview(light, boxes[1]).passed).toBe(false);
+    expect(heuristicBoxReview(light, boxes[2]).passed).toBe(false);
+    expect(q1).toMatch(/covering part of the leaf/i);
+    expect(q2).toMatch(/leaving the leaf in the light/i);
+    expect(q3).toMatch(/testing the leaf for starch/i);
+    expect(q2).not.toMatch(/covering part of the leaf/i);
+    expect(q3).not.toMatch(/covering part of the leaf/i);
+    expect(new Set([q1, q2, q3]).size).toBe(3);
+    for (const q of [q1, q2, q3]) {
+      const reply = notYetReply(q);
+      expect(reply.startsWith('Not yet.')).toBe(true);
+      expect(reply).not.toMatch(/\bGood\b/);
+    }
+
+    const s2h1 = practicalHint(light, 'procedure', 1, { id: 's2', kind: 'step' });
+    const s2h2 = practicalHint(light, 'procedure', 2, { id: 's2', kind: 'step' });
+    const s3h1 = practicalHint(light, 'procedure', 1, { id: 's3', kind: 'step' });
+    const s3h2 = practicalHint(light, 'procedure', 2, { id: 's3', kind: 'step' });
+    expect(s2h1.questions.join(' ')).not.toBe(s2h2.questions.join(' '));
+    expect(s3h1.questions.join(' ')).not.toBe(s3h2.questions.join(' '));
+    expect(`${s2h1.text} ${s2h1.questions.join(' ')}`).toMatch(/leaving the leaf in the light|after the first step/i);
+    expect(`${s2h1.text} ${s2h1.questions.join(' ')} ${s2h2.text} ${s2h2.questions.join(' ')}`).not.toMatch(/covering part of the leaf/i);
+    expect(`${s3h1.text} ${s3h1.questions.join(' ')}`).toMatch(/testing the leaf for starch|end of this test/i);
+    expect(`${s3h1.text} ${s3h1.questions.join(' ')} ${s3h2.text} ${s3h2.questions.join(' ')}`).not.toMatch(/covering part of the leaf/i);
+    expect(`${s3h2.text} ${s3h2.questions.join(' ')}`).toMatch(/hot water|Bunsen/i);
+    expect(`${s3h2.text} ${s3h2.questions.join(' ')}`).not.toMatch(/heat the alcohol with a flame/i);
+  });
+
   it('shows a page example for this practical, not the pondweed lamp sentence on the light practical', () => {
     expect(pageExample('light-needed')).toBe('Light is needed to make starch.');
     expect(pageExample('light-needed')).not.toMatch(/pondweed|lamp is closer/i);

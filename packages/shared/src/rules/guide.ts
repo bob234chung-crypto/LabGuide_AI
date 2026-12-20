@@ -28,11 +28,12 @@ type Guide = {
   change: string;
   look: string;
   keep: string;
-  firstStep: string;
-  laterStep: string;
+  steps: [string, string, string];
   tools: string;
   reason: string;
   heat?: string;
+  /** 0-based step where alcohol is warmed. Later-step hints on that step stay on the safe heat. */
+  heatAt?: number;
 };
 
 const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
@@ -40,8 +41,7 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'the lamp or the light',
     look: 'the bubbles',
     keep: 'the same pondweed, the same water or the same time',
-    firstStep: 'putting the pondweed in water',
-    laterStep: 'moving the lamp and counting the bubbles',
+    steps: ['putting the pondweed in water', 'moving the lamp', 'counting the bubbles'],
     tools: 'pondweed, a lamp and a watch or a ruler',
     reason: 'counting the bubbles or measuring the lamp',
   },
@@ -49,8 +49,7 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'how warm the water is',
     look: 'the foam',
     keep: 'the same potato or the same peroxide',
-    firstStep: 'putting the potato in the peroxide',
-    laterStep: 'looking at the foam',
+    steps: ['putting the potato in the peroxide', 'watching the foam', 'seeing how high the foam goes'],
     tools: 'potato, peroxide and a cylinder',
     reason: 'seeing the foam',
   },
@@ -58,8 +57,7 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'how warm the water is',
     look: 'how long the sugar takes to dissolve',
     keep: 'the same sugar or the same stirring',
-    firstStep: 'adding the sugar to the water',
-    laterStep: 'timing how long the sugar takes',
+    steps: ['adding the sugar to the water', 'starting the watch', 'timing how long the sugar takes'],
     tools: 'a beaker, sugar and a watch',
     reason: 'timing the sugar',
   },
@@ -67,8 +65,7 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'the cotton wool',
     look: 'how warm the water stays',
     keep: 'the same water or the same start warmth',
-    firstStep: 'wrapping the beaker',
-    laterStep: 'reading how warm the water is',
+    steps: ['wrapping the beaker', 'pouring in hot water', 'reading how warm the water is'],
     tools: 'a beaker, cotton wool and a thermometer',
     reason: 'reading how warm the water is',
   },
@@ -76,8 +73,7 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'starch or water on the tile',
     look: 'the colour of the iodine',
     keep: 'the same iodine or the same tile',
-    firstStep: 'putting starch on one spot',
-    laterStep: 'adding iodine and looking at the colour',
+    steps: ['putting starch on one spot', 'putting water on another spot', 'adding iodine and looking at the colour'],
     tools: 'a tile and iodine',
     reason: 'seeing the colour',
   },
@@ -85,18 +81,17 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'the green leaf you test',
     look: 'the starch colour on the leaf',
     keep: 'the same iodine or the same steps',
-    firstStep: 'boiling the leaf in water',
-    laterStep: 'warming the leaf in hot alcohol, then adding iodine',
+    steps: ['boiling the leaf in water', 'warming the leaf in hot alcohol with the Bunsen off', 'washing the leaf and adding iodine'],
     tools: 'a leaf, alcohol and iodine',
     reason: 'taking out the green colour or testing for starch',
     heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+    heatAt: 1,
   },
   'oxygen-plant': {
     change: 'the water plant in the light',
     look: 'the gas the plant makes',
     keep: 'the same plant or the same bright light',
-    firstStep: 'putting the plant under the funnel',
-    laterStep: 'collecting the gas for the teacher to test',
+    steps: ['putting the plant under the funnel', 'collecting the gas', 'letting the teacher test the gas'],
     tools: 'a water plant, a funnel and a tube',
     reason: 'collecting the gas',
   },
@@ -104,31 +99,31 @@ const GUIDES: Record<Exclude<ThemeId, 'custom'>, Guide> = {
     change: 'the light on the leaf',
     look: 'the starch colour on the leaf',
     keep: 'the same leaf or the same time',
-    firstStep: 'covering part of the leaf',
-    laterStep: 'leaving the leaf in the light, then testing for starch',
+    steps: ['covering part of the leaf', 'leaving the leaf in the light', 'testing the leaf for starch'],
     tools: 'a leaf, foil and iodine',
     reason: 'stopping light or testing for starch',
     heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+    heatAt: 2,
   },
   'chlorophyll-needed': {
     change: 'the green part and the white part of the leaf',
     look: 'the starch colour on each part',
     keep: 'the same leaf or the same light',
-    firstStep: 'leaving the leaf in the light',
-    laterStep: 'testing the leaf and comparing the green part and the white part',
+    steps: ['leaving the leaf in the light', 'testing the leaf for starch', 'comparing the green part and the white part'],
     tools: 'a spotted leaf and iodine',
     reason: 'testing for starch',
     heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+    heatAt: 1,
   },
   'carbon-dioxide-needed': {
     change: 'the carbon dioxide around one leaf',
     look: 'the starch colour on each leaf',
     keep: 'the same light',
-    firstStep: 'setting up one leaf in normal air',
-    laterStep: 'testing both leaves for starch',
+    steps: ['setting up one leaf in normal air', 'keeping the other leaf with less carbon dioxide', 'testing both leaves for starch'],
     tools: 'two leaves, soda lime and iodine',
     reason: 'testing for starch',
     heat: 'Warm the alcohol in hot water. Keep the Bunsen off.',
+    heatAt: 2,
   },
 };
 
@@ -139,11 +134,32 @@ function guideOf(plan: Plan): Guide {
     change: 'one thing in this test',
     look: 'the result',
     keep: 'the other things in this test',
-    firstStep: 'the first job in this test',
-    laterStep: 'the next job in this test',
+    steps: ['the first job in this test', 'the next job in this test', 'the last job in this test'],
     tools: 'the things this test needs',
     reason: 'this test',
   };
+}
+
+/** 0-based place of this procedure step. Unknown ids count as the first step. */
+export function stepIndexOf(plan: Plan, boxId: string | undefined): number {
+  if (!boxId) return 0;
+  const index = plan.procedure.findIndex((s) => s.id === boxId);
+  return index < 0 ? 0 : index;
+}
+
+/** The job this step should name, in student words. Later steps never reuse the first-step example. */
+export function stepJob(plan: Plan, index: number): string {
+  const g = guideOf(plan);
+  if (index <= 0) return g.steps[0];
+  if (index === 1) return g.steps[1];
+  return g.steps[2];
+}
+
+function stepMissing(plan: Plan, index: number): string {
+  const job = stepJob(plan, index);
+  if (index <= 0) return `Say what you do first, such as ${job}.`;
+  if (index === 1) return `Say what you do next, such as ${job}.`;
+  return `Say what you do in this last step, such as ${job}.`;
 }
 
 /** One missing-piece line for this card, in student words. */
@@ -157,7 +173,7 @@ export function missingForBox(plan: Plan, box: AnswerBox): string {
     const name = apparatusName(box.id).toLowerCase();
     return `Say what you use the ${name} for in this test, such as ${g.reason}.`;
   }
-  return `Say what you do in this step, such as ${g.firstStep}.`;
+  return stepMissing(plan, stepIndexOf(plan, box.id));
 }
 
 export function missingApparatus(plan: Plan): string {
@@ -217,9 +233,31 @@ export function practicalHint(
   }
   if (stage === 'procedure' || kind === 'step') {
     const heat = g.heat ?? 'Write a real job, not only the result.';
+    if (kind !== 'step') {
+      return level === 1
+        ? { text: 'A classmate must be able to follow the first step.', questions: ['What do you do first?', `Is the first job ${g.steps[0]}?`] }
+        : { text: heat, questions: ['What do you do after that?', `Is a later job ${g.steps[1]}?`] };
+    }
+    const index = stepIndexOf(plan, box?.id);
+    const job = stepJob(plan, index);
+    const heatHere = Boolean(g.heat) && (g.heatAt ?? 2) === Math.min(index, 2);
+    if (index <= 0) {
+      return level === 1
+        ? { text: 'A classmate must be able to follow the first step.', questions: ['What do you do first?', `Is the first job ${job}?`] }
+        : { text: 'Say the first job, not the whole test.', questions: ['What do you set up at the start?', `Do you start with ${g.change}?`] };
+    }
+    if (index === 1) {
+      return level === 1
+        ? { text: 'This is the next step, not the first step.', questions: ['What do you do after the first step?', `Is this job ${job}?`] }
+        : heatHere
+          ? { text: heat, questions: ['How do you warm the alcohol safely?', 'Does the Bunsen stay off?'] }
+          : { text: 'Keep this step on the next job.', questions: ['What happens in the middle of the test?', `Do you look at ${g.look} yet?`] };
+    }
     return level === 1
-      ? { text: 'A classmate must be able to follow the step.', questions: ['What do you do first?', `Is the first job ${g.firstStep}?`] }
-      : { text: heat, questions: ['What do you do after that?', `Is a later job ${g.laterStep}?`] };
+      ? { text: 'This is a later step. Say the job at the end.', questions: ['What do you do at the end of this test?', `Is this last job ${job}?`] }
+      : heatHere
+        ? { text: heat, questions: [`What do you look at, such as ${g.look}?`, 'Does the Bunsen stay off?'] }
+        : { text: 'Write the last job, not only the result.', questions: [`What do you look at, such as ${g.look}?`, 'How do you finish the test?'] };
   }
   if (stage === 'safety') {
     return level === 1

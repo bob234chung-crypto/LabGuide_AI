@@ -246,12 +246,22 @@ function apparatusQuestions(plan: Plan): string[] {
 }
 
 function procedureQuestions(plan: Plan): string[] {
-  const steps = plan.procedure.map((s) => s.text.trim()).filter(Boolean);
-  const box: AnswerBox = { id: 'step', label: 'step', text: '', kind: 'step' };
-  if (steps.length === 0 || steps.every(isNonAnswer)) return [missingForBox(plan, box)];
-  if (steps.some((s) => vagueStep(s) || isNonAnswer(s))) return [missingForBox(plan, box)];
-  const all = steps.join(' ');
-  if (!onTopic(plan, all) && !LOOK_AT.test(all)) return [missingForBox(plan, box)];
+  const filled = plan.procedure.filter((s) => s.text.trim());
+  if (filled.length === 0 || filled.every((s) => isNonAnswer(s.text))) {
+    const first = plan.procedure[0] ?? { id: 'step', text: '' };
+    return [missingForBox(plan, { id: first.id, label: 'step', text: first.text, kind: 'step' })];
+  }
+  const q: string[] = [];
+  for (const s of plan.procedure) {
+    if (!s.text.trim()) continue;
+    const box: AnswerBox = { id: s.id, label: 'procedure step', text: s.text, kind: 'step' };
+    if (!heuristicBoxReview(plan, box).passed) q.push(missingForBox(plan, box));
+  }
+  if (q.length) return q;
+  const all = filled.map((s) => s.text).join(' ');
+  if (!onTopic(plan, all) && !LOOK_AT.test(all)) {
+    return [missingForBox(plan, { id: filled[0].id, label: 'step', text: filled[0].text, kind: 'step' })];
+  }
   return [];
 }
 
