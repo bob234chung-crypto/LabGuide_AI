@@ -240,11 +240,3 @@ export function guardTutorDraft(draft: TutorDraft, ctx: LeakContext): TutorDraft
   }
   return { ...draft, text, questions };
 }
-
-/** Drops feedback questions that give the answer away. */
-export function guardQuestions(questions: string[], ctx: LeakContext): string[] {
-  const checker = new AnswerLeakChecker(ctx);
-  const kept = questions.filter((q) => !checker.check(q) && !checker.numberedSteps(q));
-  if (kept.length !== questions.length) log.warn('review_questions_repaired', { removed: questions.length - kept.length });
-  return kept;
-}

@@ -113,7 +113,8 @@ export function Settings() {
             </div>
             <p style={{ margin: 0 }}>
               The app administrator sets up DeepSeek on the LabGuide server. Students never sign in to DeepSeek or
-              enter a key. When it is on, it writes the tutor’s questions and checks whether each stage is ready.
+              enter a key. When it is on, it writes the tutor’s questions and judges each answer box. LabGuide’s fixed rules still decide on safety and
+              on clear mistakes, such as an empty box. The label on each box says who judged it.
             </p>
             <h3 style={{ margin: '0.25rem 0 0', fontSize: '1rem' }}>What this means for your data</h3>
             <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>

@@ -1,5 +1,5 @@
-import type { TutorReplyKind } from '@labguide/shared';
-import { ProviderError, type PlanReview, type TutorDraft } from './types.js';
+import { CARD_PROBLEMS, type TutorReplyKind } from '@labguide/shared';
+import { ProviderError, type BoxVerdict, type TutorDraft } from './types.js';
 
 const KINDS: TutorReplyKind[] = ['socratic', 'hint', 'praise', 'safety', 'greeting'];
 export const MAX_QUESTIONS = 3;
@@ -46,22 +46,15 @@ export function validateTutorDraft(raw: unknown): TutorDraft {
   return { kind, text, questions, hintLevel };
 }
 
-/** Schema for a stage quality review: { passed: boolean, feedbackQuestions: string[] (≤ 3) }. */
-export function validateStageReview(raw: unknown): PlanReview {
+/** Schema for the check of one card: { passed: boolean, problem?: CardProblem }. Any other text is dropped. */
+export function validateBoxVerdict(raw: unknown): BoxVerdict {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new ProviderError('Review was not an object', true, 'invalid_output');
   }
   const r = raw as Record<string, unknown>;
   if (typeof r.passed !== 'boolean') throw new ProviderError('Review has no passed flag', true, 'invalid_output');
-  if (r.feedbackQuestions !== undefined && !Array.isArray(r.feedbackQuestions)) {
-    throw new ProviderError('feedbackQuestions must be a list', true, 'invalid_output');
-  }
-  const feedbackQuestions = ((r.feedbackQuestions as unknown[] | undefined) ?? [])
-    .map((q) => clean(q).slice(0, MAX_QUESTION))
-    .filter(Boolean)
-    .map(asQuestion)
-    .slice(0, MAX_QUESTIONS);
-  return { passed: r.passed, feedbackQuestions: r.passed ? [] : feedbackQuestions };
+  const problem = CARD_PROBLEMS.find((p) => p === r.problem);
+  return r.passed || !problem ? { passed: r.passed } : { passed: false, problem };
 }
 
 /** Parses the model's JSON reply (tolerating a ```json fence). */

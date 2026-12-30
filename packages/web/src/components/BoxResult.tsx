@@ -1,5 +1,6 @@
 import { boxAnswerKey, goodCardReply, notYetReply, type AnswerBoxKind, type ReviewFallbackReason, type ReviewedStage } from '@labguide/shared';
 import { CardHint } from './CardHint';
+import { CheckedByBadge } from './ui';
 import { useSession } from '../session';
 
 function kindFor(stage: ReviewedStage, boxId: string): AnswerBoxKind {
@@ -23,17 +24,23 @@ export function BoxResult({ stage, boxId, text }: { stage: ReviewedStage; boxId:
   const { session, plan } = useSession();
   const box = session.stageReviews?.[stage]?.boxes?.find((b) => b.id === boxId);
   if (!box || box.answerKey !== boxAnswerKey(plan.theme.theme, boxId, text)) return null;
+  const judge = (
+    <p className="hint-text box-judge" data-judged-by={box.source === 'ai' ? 'ai' : 'rules'}>
+      <CheckedByBadge by={box.source === 'ai' ? 'ai' : 'rules'} /> {box.fallbackReason && NOTES[box.fallbackReason]}
+    </p>
+  );
   if (box.passed) {
     return (
-      <p className="box-ok" role="status" data-box-result="ok">
-        {goodCardReply(kindFor(stage, boxId), text)}
-      </p>
+      <div role="status" data-box-result="ok">
+        <p className="box-ok">{goodCardReply(kindFor(stage, boxId), text)}</p>
+        {judge}
+      </div>
     );
   }
   return (
     <div className="issue issue-hint box-result" role="status" data-box-result="not-yet">
       <p style={{ margin: 0 }}>{notYetReply(box.question)}</p>
-      {box.fallbackReason && <p className="hint-text" style={{ margin: '0.35rem 0 0' }}>{NOTES[box.fallbackReason]}</p>}
+      {judge}
       <CardHint stage={stage} boxId={boxId} />
     </div>
   );

@@ -138,8 +138,8 @@ File: `packages/server/src/providers/deepseek.ts` (`DeepSeekAdapter`), with the 
 - **Provider choice:** DeepSeek is used when `DEEPSEEK_API_KEY` exists on the server, otherwise
   Demo. The URL (`https://api.deepseek.com`) and model (`deepseek-chat`) are fixed in
   `config.ts`. The admin API can still force `demo`.
-- **Calls:** OpenAI-compatible Chat Completions with JSON output, 10 s timeout, one retry,
-  350/250 output-token limits, and logs that record only status codes, token counts and timing.
+- **Calls:** OpenAI-compatible Chat Completions with JSON output, one retry, a 10 s timeout for
+  tutor replies and 6 s for box checks, 350/40 output-token limits, and logs that record only status codes, token counts and timing.
 - **Prompts:** server-only. Student text goes inside a JSON `<student_data>` block that the
   prompt marks as untrusted. Email addresses, phone numbers and HKID numbers are removed first.
   Nicknames and student IDs are never sent.
@@ -161,16 +161,23 @@ Moving forward (`PUT /api/sessions/:id/progress`, used by Next and Generate Sect
 Diagram) is enforced on the server:
 
 1. The deterministic rules and safety blocks run first and always win.
-2. Each reviewed stage (hypothesis, variables, apparatus, procedure, then the whole plan before
-   the diagram) needs a passed quality review for the current answers. The review returns
-   `{ passed, feedbackQuestions[] }`. The S1–S2 checks pass a simple on-topic idea (what they
-   change and what they look at). Weak grammar is fine, and words like "faster" or "slower"
-   are not required. The model cannot overturn that pass. Safety blocks still always win.
-3. When the idea is not good enough and the AI is not configured, over budget, failing or
-   unusable, the same junior-form checks (`packages/shared/src/rules/quality.ts`) decide, and
-   the result says so. Empty answers, "I don't know", off-topic text and unsafe plans still fail.
-4. A failed review answers `409 review_failed` with guiding questions (never the answer) and
-   adds them to the tutor chat. The server counts failed checks per stage. After the third
+2. Every filled answer box (hypothesis, each variable, each apparatus reason, each step) then
+   needs a passed check for its current text. Next and Check my work run the same check:
+   - `clearCardFail` in `packages/shared/src/rules/quality.ts` decides the clear fails: empty,
+     repeated or second-change cards, two changes, "I don't know", off-topic or vague text, and
+     bare word lists. DeepSeek is not asked about these and cannot turn them into a pass.
+   - DeepSeek judges every other box at a low S1–S2 bar. It may fail a box that the rules would
+     pass. It returns `{ passed, problem }` only. LabGuide writes the instruction for that box and
+     practical, so the model cannot give the answer.
+   - Up to 6 boxes are checked at the same time. A result is stored with a fingerprint of the
+     text, so an unchanged box is not sent again. Raise `CARD_CHECK_VERSION` in `gate.ts` when the
+     way boxes are judged changes, so old results stop counting.
+   - The whole plan passes when all four stages have passed. That step makes no AI call.
+3. When the AI is not configured, over budget, failing or unusable, or the topic is the student's
+   own, LabGuide's own checks (`heuristicBoxReview`) decide. The label on each box says who judged
+   it: "Checked by DeepSeek AI" or "Checked by LabGuide rules", with the reason for a stand-in.
+4. A failed review answers `409 review_failed` with one instruction per box (never the answer) and
+   adds it to the tutor chat. The server counts failed checks per stage. After the third
    failure the student can press "Show an example answer". The example is not in the tutor
    reply. The verdict is stored with a fingerprint of the answers, so editing an answer
    re-opens the check, but it does not lower the fail count below 3 or hide an example
@@ -179,7 +186,7 @@ Diagram) is enforced on the server:
 ## Where the real Poe and Gemini adapters plug in
 
 Every provider implements `TutorProvider` (`packages/server/src/providers/types.ts`):
-`sendTurn`, `reviewPlan`, `health`. `ProviderRegistry` (`providers/registry.ts`) picks the
+`sendTurn`, `reviewBox`, `health`. `ProviderRegistry` (`providers/registry.ts`) picks the
 active provider from server config only (the browser can never choose a provider, model, URL
 or system prompt). It wraps every call with a timeout, bounded retries and
 `validateTutorDraft()` (`providers/schema.ts`), which strips markup and caps each reply at
@@ -209,7 +216,7 @@ redirects straight back to its own callback and never contacts Poe.
 ### Gemini (school-managed API key)
 
 File: `packages/server/src/providers/gemini.ts`. Set `GEMINI_API_KEY` (and optionally
-`GEMINI_MODEL`) on the server. Then implement `sendTurn()` / `reviewPlan()` with the official
+`GEMINI_MODEL`) on the server. Then implement `sendTurn()` / `reviewBox()` with the official
 Gemini API client, using the `AbortSignal` passed in. Students never sign in to Gemini or paste
 keys. The Settings page shows Gemini as "managed by your school".
 

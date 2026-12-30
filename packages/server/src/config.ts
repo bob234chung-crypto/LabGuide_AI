@@ -53,6 +53,8 @@ export interface ServerConfig {
       priceOutPerM: number;
     };
     timeoutMs: number;
+    /** Shorter than `timeoutMs`: a card check is a small call, and Next waits for the slowest one. */
+    reviewTimeoutMs: number;
     maxRetries: number;
   };
   /** Total spend on paid AI calls per day (Hong Kong date), shared by every student. */
@@ -125,13 +127,14 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         baseUrl: DEEPSEEK_BASE_URL,
         model: DEEPSEEK_MODEL,
         maxTokensTurn: 350,
-        maxTokensReview: 250,
+        maxTokensReview: 40,
         // Above DeepSeek's published deepseek-chat prices (cache-miss input, output), so the cap errs on the safe side.
         priceInPerM: 0.6,
         priceOutPerM: 2.0,
       },
       // Two attempts must finish well inside the 30 s function limit and the 30 s per-student lock.
       timeoutMs: 10000,
+      reviewTimeoutMs: 6000,
       maxRetries: 1,
     },
     // Capped at US$1 even if the variable is set higher; a lower value can be set to test the fallback.

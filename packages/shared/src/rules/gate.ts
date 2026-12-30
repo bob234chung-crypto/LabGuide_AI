@@ -39,6 +39,12 @@ function fnv1a(text: string, seed: number): string {
   return h.toString(16).padStart(8, '0');
 }
 
+/**
+ * Part of every fingerprint below. Raise it when the way cards are judged changes, so that
+ * results saved under the old way no longer count. 2: DeepSeek judges every filled card.
+ */
+export const CARD_CHECK_VERSION = 2;
+
 const nonEmpty = <T extends { text: string }>(cards: T[]) => cards.filter((c) => c.text.trim()).map((c) => c.text);
 
 /**
@@ -55,13 +61,13 @@ export function stageAnswerKey(plan: Plan, stage: ReviewedStage): string {
     procedure: [vars, app.sel, nonEmpty(plan.procedure)],
     summary: [plan.theme, plan.hypothesis, vars, app, nonEmpty(plan.procedure)],
   };
-  const text = `${stage}|${stable(parts[stage])}`;
+  const text = `v${CARD_CHECK_VERSION}|${stage}|${stable(parts[stage])}`;
   return fnv1a(text, 0x811c9dc5) + fnv1a(text, 0x01234567);
 }
 
 /** Fingerprint of one card, so two cards with the same words do not share a result. */
 export function boxAnswerKey(theme: string | null, boxId: string, text: string): string {
-  const body = `${theme ?? ''}|${boxId}|${stable(text)}`;
+  const body = `v${CARD_CHECK_VERSION}|${theme ?? ''}|${boxId}|${stable(text)}`;
   return fnv1a(body, 0x811c9dc5);
 }
 

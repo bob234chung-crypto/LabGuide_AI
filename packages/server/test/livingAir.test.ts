@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyPlan, validatePlan, type Plan, type ThemeId } from '@labguide/shared';
+import { answerBoxes, emptyPlan, heuristicBoxReview, validatePlan, type Plan, type ThemeId } from '@labguide/shared';
 import { exampleAnswer } from '../src/examples.js';
 import { hintChoices, lessonThemes, retrieveLesson } from '../src/lessons.js';
 import { DemoAdapter } from '../src/providers/demo.js';
@@ -107,5 +107,34 @@ describe('tutor facts', () => {
     });
     expect(draft.text).toMatch(/would die/i);
     expect(draft.text).not.toMatch(HAN);
+  });
+});
+
+describe('LabGuide\u2019s own sentences', () => {
+  it('pass the fixed rules when a student copies the best hint or the example into a card', () => {
+    const failed: string[] = [];
+    for (const theme of lessonThemes()) {
+      for (const stage of ['hypothesis', 'variables', 'apparatus', 'procedure'] as const) {
+        const base = emptyPlan();
+        base.theme.theme = theme;
+        const best = hintChoices(theme, stage)!.find((c) => c.id === 'good')!.text;
+        for (const text of [best, exampleAnswer(base, stage)]) {
+          for (const slot of ['independent', 'dependent', 'controlled'] as const) {
+            const plan = structuredClone(base);
+            plan.hypothesis = text;
+            plan.variables = { independent: '', dependent: '', controlled: [] };
+            if (slot === 'controlled') plan.variables.controlled = [{ id: 'c1', text }];
+            else plan.variables[slot] = text;
+            plan.apparatus = { ...plan.apparatus, selected: ['lamp'], justifications: { lamp: text } };
+            plan.procedure = [{ id: 's1', text }];
+            for (const box of answerBoxes(plan, stage).filter((b) => b.text)) {
+              const r = heuristicBoxReview(plan, box);
+              if (!r.passed) failed.push(`${theme} | ${box.label} | ${text} | ${r.feedbackQuestions[0]}`);
+            }
+          }
+        }
+      }
+    }
+    expect([...new Set(failed)]).toEqual([]);
   });
 });

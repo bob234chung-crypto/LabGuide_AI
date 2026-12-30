@@ -1,6 +1,6 @@
-import { STAGE_TITLES, heuristicStageReview, notYetReply, type AppStage } from '@labguide/shared';
+import { STAGE_TITLES, heuristicBoxReview, notYetReply, type AppStage } from '@labguide/shared';
 import { hintChoices, hintQuestions } from '../lessons.js';
-import type { PlanReview, ProviderHealth, StageReviewContext, TutorDraft, TutorProvider, TutorTurnContext } from './types.js';
+import type { BoxReviewContext, BoxVerdict, ProviderHealth, TutorDraft, TutorProvider, TutorTurnContext } from './types.js';
 
 const GREETINGS: Record<AppStage, { text: string; questions: string[] }> = {
   theme: {
@@ -247,8 +247,8 @@ export class DemoAdapter implements TutorProvider {
   }
 
   /** No model in Demo mode: the junior-form checks decide. */
-  async reviewPlan(ctx: StageReviewContext): Promise<PlanReview> {
-    return heuristicStageReview(ctx.plan, ctx.stage);
+  async reviewBox(ctx: BoxReviewContext): Promise<BoxVerdict> {
+    return { passed: heuristicBoxReview(ctx.plan, ctx.box).passed };
   }
 
   async health(): Promise<ProviderHealth> {

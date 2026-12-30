@@ -1,5 +1,6 @@
 import type {
   AnswerBox,
+  CardProblem,
   AppStage,
   ChatMessage,
   ChatRequest,
@@ -37,20 +38,21 @@ export interface TutorDraft {
   practical?: string;
 }
 
-/** What a stage quality review sees. Only called after the deterministic rules pass. */
-export interface StageReviewContext {
+/** What the check of one card sees. Only called when no fixed rule has already decided the card. */
+export interface BoxReviewContext {
   stage: ReviewedStage;
   plan: Plan;
-  validation: PlanValidation;
-  /** Set when checking one card. Summary checks the whole plan and leaves this empty. */
-  box?: AnswerBox;
-  lessonText?: string | null;
+  box: AnswerBox;
+  lessonText: string;
 }
 
-/** Structured verdict on one stage. Validated against a server-side schema. */
-export interface PlanReview {
+/**
+ * Structured verdict on one card. Validated against a server-side schema. A fail names the kind of
+ * problem only: LabGuide writes the instruction, so the model cannot give the answer away.
+ */
+export interface BoxVerdict {
   passed: boolean;
-  feedbackQuestions: string[];
+  problem?: CardProblem;
 }
 
 export interface ProviderHealth {
@@ -63,7 +65,7 @@ export interface TutorProvider {
   readonly id: 'demo' | 'poe' | 'gemini' | 'deepseek';
   readonly demo: boolean;
   sendTurn(ctx: TutorTurnContext, signal: AbortSignal): Promise<TutorDraft>;
-  reviewPlan(ctx: StageReviewContext, signal: AbortSignal): Promise<PlanReview>;
+  reviewBox(ctx: BoxReviewContext, signal: AbortSignal): Promise<BoxVerdict>;
   health(): Promise<ProviderHealth>;
 }
 

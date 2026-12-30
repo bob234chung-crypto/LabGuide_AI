@@ -1,14 +1,18 @@
 import { apparatusName, getApparatus } from '../apparatus.js';
 import type { AnswerBox, Plan, ReviewedStage, ThemeId } from '../types.js';
 import {
+  bareWordList,
   dummyReason,
   missingApparatus,
   missingCoreApparatus,
   missingForBox,
   namesTwoChanges,
+  offTopic,
+  onlySaysLikes,
   twoChangesQuestion,
   vagueControl,
   vagueStep,
+  WORD_LIST_HYPOTHESIS,
 } from './guide.js';
 import { normalise } from './text.js';
 
@@ -74,7 +78,7 @@ const VAGUE = /\b(better|best|good|nice|stuff|thing|things|something|affect it|a
  * "Starch" counts, so a leaf test can name starch instead of a rate.
  */
 const LOOK_AT =
-  /\b(rate|rates|bubble|bubbles|oxygen|starch|time|times|minute|minutes|second|seconds|colour|color|number|amount|temperature|mass|volume|height|length|distance|speed|ph|count|counts|gas|foam|dissolve|dissolves|dissolving|cool|cools|cooling|photosynthesis|enzyme|enzymes|insulation|sugar|salt|rust|rusts|rusting|grow|grows|growing|hotter|colder|warmer)\b/i;
+  /\b(rate|rates|bubble|bubbles|oxygen|starch|time|times|minute|minutes|second|seconds|colour|color|number|amount|temperature|mass|volume|height|length|distance|speed|ph|count|counts|gas|foam|dissolve|dissolves|dissolving|cool|cools|cooling|photosynthesis|enzyme|enzymes|insulation|sugar|salt|rust|rusts|rusting|grow|grows|growing|hotter|colder|warmer|longer|stays? (?:warm|hot))\b/i;
 
 /** These practicals ask whether a factor is needed. The sentence must name that factor and starch. */
 function starchPractical(theme: ThemeId | null, text: string): boolean | null {
@@ -101,8 +105,8 @@ const KEEP_WORDS =
   /\b(same|time|temperature|amount|size|water|plant|leaf|leaves|pondweed|potato|sugar|iodine|tile|light|lamp|distance)\b/i;
 const CHANGE_FACTOR: Partial<Record<ThemeId, RegExp>> = {
   photosynthesis: /\b(light|lamp|distance|carbon dioxide|co2|temperature|warm|hydrogencarbonate)\b/i,
-  enzyme: /\b(temperature|warm|heat|ph|amount)\b/i,
-  dissolving: /\b(temperature|warm|stir|particle|size|sugar|salt)\b/i,
+  enzyme: /\b(temperature|warm|hot|cold|heat|ph|amount)\b/i,
+  dissolving: /\b(temperature|warm|hot|cold|stir|particle|size|sugar|salt)\b/i,
   insulation: /\b(wool|foil|wrap|newspaper|layers|thickness|lid|material)\b/i,
   'iodine-starch': /\b(starch|water|spot)\b/i,
   'leaf-starch': /\b(leaf|leaves|green)\b/i,
@@ -169,6 +173,8 @@ function namesChangeAndLook(plan: Plan, text: string): boolean {
 function hypothesisQuestions(plan: Plan): string[] {
   const text = plan.hypothesis.trim();
   const box: AnswerBox = { id: 'hypothesis', label: 'hypothesis', text, kind: 'hypothesis' };
+  const clear = clearCardFail(plan, box);
+  if (clear) return [clear];
   if (!text || isNonAnswer(text)) return [missingForBox(plan, box)];
   if (!onTopic(plan, text)) return [missingForBox(plan, box)];
   if (VAGUE.test(text) && !LOOK_AT.test(text)) return [missingForBox(plan, box)];
@@ -185,6 +191,9 @@ function variablesQuestions(plan: Plan): string[] {
     q.push(missingForBox(plan, { id: 'independent', label: 'independent', text: iv, kind: 'independent' }));
   } else if (namesTwoChanges(iv)) {
     q.push(twoChangesQuestion());
+  } else if (bareWordList('independent', iv) || bareWordList('dependent', dv)) {
+    const kind = bareWordList('independent', iv) ? 'independent' : 'dependent';
+    q.push(missingForBox(plan, { id: kind, label: kind, text: '', kind }));
   } else if (!independentOk(plan, iv) || !aboutExperiment(plan, dv) || VAGUE.test(dv)) {
     q.push(
       !independentOk(plan, iv)
@@ -203,11 +212,13 @@ function variablesQuestions(plan: Plan): string[] {
     if (seen.has(key)) q.push(EXTRA_REPEAT);
     seen.add(key);
   }
-  const ivWords = contentWords(iv);
-  if (ivWords.length && controls.some((c) => contentWords(c.replace(/^\s*(the\s+)?same\s+/i, ''))[0] === ivWords[0])) {
-    q.push(EXTRA_SECOND_CHANGE);
-  }
+  if (controls.some((c) => clashesWithChange(plan, c))) q.push(EXTRA_SECOND_CHANGE);
   return q;
+}
+
+/** Only praise or filler words, such as "better" or "nice stuff". */
+function onlyVague(text: string): boolean {
+  return VAGUE.test(text) && contentWords(text).every((w) => VAGUE.test(w) || FILLER.has(w));
 }
 
 function justificationOk(text: string): boolean {
@@ -274,9 +285,6 @@ export const EXTRA_EMPTY = 'Write something you keep the same, or remove this ca
 export const EXTRA_SECOND_CHANGE = 'A fair test changes only one thing. Keep this the same, or remove this card.';
 export const EXTRA_REPEAT = 'You already wrote this. Remove it, or name a different thing you keep the same.';
 
-/** Fixed card failures. The model must not replace these instructions. */
-export const FIXED_CARD_FAILS = new Set([EXTRA_EMPTY, EXTRA_SECOND_CHANGE, EXTRA_REPEAT]);
-
 /** The cards Next checks one by one. Empty base cards are not cards yet. Empty extra cards are. */
 export function answerBoxes(plan: Plan, stage: ReviewedStage): AnswerBox[] {
   if (stage === 'hypothesis') {
@@ -315,32 +323,30 @@ export function answerBoxes(plan: Plan, stage: ReviewedStage): AnswerBox[] {
 const STEP_ACTION =
   /\b(add|boil|collect|compare|count|cover|heat|leave|measure|note|place|pour|put|read|record|repeat|rinse|set|start|stop|test|time|warm|wash|wrap|write)\b/i;
 
+/** Things you hold, such as the leaf. Keeping one the same does not undo a change to its light. */
+const OBJECT_WORD = /^(leaf|leaves|plant|plants|pondweed|potato|sugar|water|beaker)$/;
+
+function clashesWithChange(plan: Plan, text: string): boolean {
+  const iv = plan.variables.independent;
+  const ivWords = contentWords(iv);
+  const own = contentWords(text.replace(/^\s*(the\s+)?same\s+/i, ''));
+  if (!ivWords.length || own[0] !== ivWords[0]) return false;
+  const factor = plan.theme.theme ? CHANGE_FACTOR[plan.theme.theme] : undefined;
+  const restOfIv = iv.replace(new RegExp(`\\b${own[0]}\\b`, 'gi'), ' ');
+  return !(OBJECT_WORD.test(own[0]) && factor?.test(restOfIv));
+}
+
 /**
- * The easy S1–S2 bar for one card. A simple on-topic answer passes.
- * The question guides the student and does not contain the answer.
+ * Fails that LabGuide's fixed rules decide on their own. The AI check is not asked about these and
+ * cannot turn them into a pass. Returns the instruction for the student, or null.
+ * Keep this to answers that no teacher would accept: everything else is the AI's decision.
  */
-export function heuristicBoxReview(plan: Plan, box: AnswerBox): QualityResult {
+export function clearCardFail(plan: Plan, box: AnswerBox): string | null {
   const text = box.text.trim();
-  const fail = (question: string): QualityResult => ({ passed: false, feedbackQuestions: [question] });
-  if (box.kind === 'hypothesis') {
-    const questions = hypothesisQuestions({ ...plan, hypothesis: text });
-    return { passed: questions.length === 0, feedbackQuestions: questions.slice(0, 1) };
-  }
-  if (box.kind === 'independent') {
-    if (namesTwoChanges(text)) return fail(twoChangesQuestion());
-    if (isNonAnswer(text) || !independentOk(plan, text)) return fail(missingForBox(plan, box));
-    return { passed: true, feedbackQuestions: [] };
-  }
-  if (box.kind === 'dependent') {
-    if (isNonAnswer(text) || VAGUE.test(text) || !aboutExperiment(plan, text)) return fail(missingForBox(plan, box));
-    return { passed: true, feedbackQuestions: [] };
-  }
   if (box.kind === 'controlled') {
+    if (!text) return EXTRA_EMPTY;
+    if (isNonAnswer(text) || EMPTY_CONTROL.test(normalise(text)) || vagueControl(text)) return missingForBox(plan, box);
     const index = plan.variables.controlled.findIndex((c) => c.id === box.id);
-    if (!text) return fail(EXTRA_EMPTY);
-    if (isNonAnswer(text) || EMPTY_CONTROL.test(normalise(text)) || vagueControl(text) || contentWords(text).length === 0) {
-      return fail(index >= CONTROL_BASE && !text ? EXTRA_EMPTY : missingForBox(plan, box));
-    }
     const key = normalise(text);
     const earlier = [
       plan.variables.independent,
@@ -348,33 +354,47 @@ export function heuristicBoxReview(plan: Plan, box: AnswerBox): QualityResult {
       ...plan.variables.controlled.slice(0, Math.max(index, 0)).map((c) => c.text),
     ];
     if (key.length >= 3 && earlier.some((other) => normalise(other) === key)) {
-      return fail(key === normalise(plan.variables.independent) ? EXTRA_SECOND_CHANGE : EXTRA_REPEAT);
+      return key === normalise(plan.variables.independent) ? EXTRA_SECOND_CHANGE : EXTRA_REPEAT;
     }
-    const ivWords = contentWords(plan.variables.independent);
-    const own = contentWords(text.replace(/^\s*(the\s+)?same\s+/i, ''));
-    if (ivWords.length && own[0] === ivWords[0]) return fail(EXTRA_SECOND_CHANGE);
-    if (!controlOk(plan, text)) return fail(missingForBox(plan, box));
-    return { passed: true, feedbackQuestions: [] };
+    if (clashesWithChange(plan, text)) return EXTRA_SECOND_CHANGE;
   }
-  if (box.kind === 'justification') {
-    if (!justificationOk(text)) return fail(missingForBox(plan, box));
-    return { passed: true, feedbackQuestions: [] };
+  if (isNonAnswer(text) || offTopic(text, onTopic(plan, text)) || onlyVague(text)) return missingForBox(plan, box);
+  if (bareWordList(box.kind, text)) return box.kind === 'hypothesis' ? WORD_LIST_HYPOTHESIS : missingForBox(plan, box);
+  if (box.kind === 'hypothesis') {
+    const noResult = !LOOK_AT.test(text);
+    if (noResult && (VAGUE.test(text) || onlySaysLikes(text))) return missingForBox(plan, box);
   }
-  if (isNonAnswer(text) || vagueStep(text) || text.split(/\s+/).length < 2) return fail(missingForBox(plan, box));
-  if (!aboutExperiment(plan, text) && !(STEP_ACTION.test(text) && onTopic(plan, text))) return fail(missingForBox(plan, box));
-  if (!onTopic(plan, text) && !LOOK_AT.test(text) && !STEP_ACTION.test(text)) return fail(missingForBox(plan, box));
-  return { passed: true, feedbackQuestions: [] };
+  if (box.kind === 'independent' && namesTwoChanges(text)) return twoChangesQuestion();
+  if (box.kind === 'justification' && dummyReason(text)) return missingForBox(plan, box);
+  if (box.kind === 'step' && (vagueStep(text) || text.split(/\s+/).length < 2)) return missingForBox(plan, box);
+  return null;
 }
 
-/** These fails stay failed. The model must not mark them Good. */
-export function hardCardFail(plan: Plan, box: AnswerBox): boolean {
+/**
+ * LabGuide's own S1–S2 bar for one card. It decides when the AI check cannot be used.
+ * A simple on-topic answer passes. The question guides the student and does not contain the answer.
+ */
+export function heuristicBoxReview(plan: Plan, box: AnswerBox): QualityResult {
   const text = box.text.trim();
-  if (box.kind === 'hypothesis') return !heuristicBoxReview(plan, box).passed;
-  if (box.kind === 'independent') return namesTwoChanges(text) || !independentOk(plan, text);
-  if (box.kind === 'dependent') return isNonAnswer(text) || VAGUE.test(text) || !aboutExperiment(plan, text);
-  if (box.kind === 'controlled') return !heuristicBoxReview(plan, box).passed;
-  if (box.kind === 'justification') return !justificationOk(text);
-  return vagueStep(text) || isNonAnswer(text) || !heuristicBoxReview(plan, box).passed;
+  const fail = (question: string): QualityResult => ({ passed: false, feedbackQuestions: [question] });
+  const clear = clearCardFail(plan, box);
+  if (clear) return fail(clear);
+  if (box.kind === 'hypothesis') {
+    const questions = hypothesisQuestions({ ...plan, hypothesis: text });
+    return { passed: questions.length === 0, feedbackQuestions: questions.slice(0, 1) };
+  }
+  const ok =
+    box.kind === 'independent'
+      ? independentOk(plan, text)
+      : box.kind === 'dependent'
+        ? !VAGUE.test(text) && aboutExperiment(plan, text)
+        : box.kind === 'controlled'
+          ? contentWords(text).length > 0 && controlOk(plan, text)
+          : box.kind === 'justification'
+            ? justificationOk(text)
+            : (aboutExperiment(plan, text) || (STEP_ACTION.test(text) && onTopic(plan, text))) &&
+              (onTopic(plan, text) || LOOK_AT.test(text) || STEP_ACTION.test(text));
+  return ok ? { passed: true, feedbackQuestions: [] } : fail(missingForBox(plan, box));
 }
 
 export function apparatusListQuestion(plan: Plan): string | null {
@@ -383,7 +403,7 @@ export function apparatusListQuestion(plan: Plan): string | null {
 
 /**
  * Junior-form (S1–S2) quality checks. A short, on-topic idea is enough.
- * Used on its own in Demo mode, and as a pass that the AI reviewer is not allowed to overturn.
+ * Used in Demo mode and whenever the AI check cannot be used.
  * The questions guide the student; they never contain the answer.
  * Safety blocks are separate and are never relaxed here.
  */

@@ -176,6 +176,34 @@ export function missingForBox(plan: Plan, box: AnswerBox): string {
   return stepMissing(plan, stepIndexOf(plan, box.id));
 }
 
+/** The words LabGuide itself suggests on this card, so the AI check cannot reject a student who uses them. */
+export function suggestedWords(plan: Plan, kind: AnswerBox['kind']): string {
+  const g = guideOf(plan);
+  if (kind === 'hypothesis') return `${g.change}; ${g.look}`;
+  if (kind === 'independent') return g.change;
+  if (kind === 'dependent') return g.look;
+  if (kind === 'controlled') return g.keep;
+  return kind === 'step' ? g.steps.join('; ') : g.reason;
+}
+
+/** Why the AI check did not pass a card. The model picks one; LabGuide writes the words the student sees. */
+export const CARD_PROBLEMS = ['off_topic', 'no_change', 'no_result', 'two_changes', 'vague', 'word_list'] as const;
+export type CardProblem = (typeof CARD_PROBLEMS)[number];
+
+/** One instruction for this card and practical. It never comes from the model, so it cannot give the answer away. */
+export function instructionForProblem(plan: Plan, box: AnswerBox, problem: CardProblem | undefined): string {
+  const g = guideOf(plan);
+  if (problem === 'two_changes' && box.kind === 'independent') return twoChangesQuestion();
+  if (box.kind === 'hypothesis') {
+    if (problem === 'word_list') return WORD_LIST_HYPOTHESIS;
+    if (problem === 'no_change') return `Say what you change, such as ${g.change}.`;
+    if (problem === 'no_result') return `Say what you look at, such as ${g.look}.`;
+  }
+  return missingForBox(plan, box);
+}
+
+export const WORD_LIST_HYPOTHESIS = 'Turn these words into one sentence that says what you change and what you look at.';
+
 export function missingApparatus(plan: Plan): string {
   const g = guideOf(plan);
   return `Add the things this test needs, such as ${g.tools}.`;
@@ -273,8 +301,34 @@ const TWO_CHANGES = /\b(and|or|plus)\b/i;
 const CHANGE_BITS =
   /\b(light|lamp|distance|water|temperature|warm|heat|carbon dioxide|co2|time|sugar|wool|foil|cover|covered|dark|chlorophyll|green|white|starch|iodine|plant|leaf|potato|peroxide|ph)\b/gi;
 
+/**
+ * One thing described by its two states, such as "covered or not covered", "light or dark" or
+ * "the green part and the white part". The pair counts as one thing, not as two changes.
+ */
+const TWO_STATES: RegExp[] = [
+  /\b(\w{3,})\b[^,;.()]{0,20}?\b(?:and|or)\s+(?:the\s+|a\s+)?(?:\w+\s+)?(?:not\s+|no\s+|without\s+|un)\1\b/gi,
+  /\bwith\s+(?:and|or)\s+without\b/gi,
+  /\bor\s+not\b/gi,
+  /\b(?:light|bright|sunlight)\s+(?:and|or)\s+(?:the\s+|in\s+the\s+|in\s+)?(?:dark|darkness|shade)\b/gi,
+  /\b(?:dark|darkness|shade)\s+(?:and|or)\s+(?:the\s+|in\s+the\s+|in\s+)?(?:light|bright|sunlight)\b/gi,
+  /\b(?:hot|warm)\s+(?:and|or)\s+(?:cold|cool)\b/gi,
+  /\b(?:cold|cool)\s+(?:and|or)\s+(?:hot|warm)\b/gi,
+  /\bgreen(?:\s+parts?)?\s+(?:and|or)\s+(?:the\s+)?white\b/gi,
+  /\bwhite(?:\s+parts?)?\s+(?:and|or)\s+(?:the\s+)?green\b/gi,
+  /\bstarch\s+(?:and|or)\s+water\b/gi,
+  /\bwater\s+(?:and|or)\s+starch\b/gi,
+];
+
+/** "I keep the same leaf and the same time" lists what stays the same, not what changes. */
+const SAYS_KEEP_OR_LOOK = /^\s*(?:i\s+|we\s+)?(?:will\s+)?(?:keep|look)\b/i;
+
 /** True when the independent card names two things to change. */
-export function namesTwoChanges(text: string): boolean {
+export function namesTwoChanges(raw: string): boolean {
+  const aboutChange = raw
+    .split(/[.;\n]/)
+    .filter((part) => !SAYS_KEEP_OR_LOOK.test(part))
+    .join('. ');
+  const text = TWO_STATES.reduce((t, pair) => t.replace(pair, ' one '), aboutChange);
   if (!TWO_CHANGES.test(text)) return false;
   const hits = text.match(CHANGE_BITS) ?? [];
   const uniq = new Set(hits.map((h) => h.toLowerCase()));
@@ -284,6 +338,10 @@ export function namesTwoChanges(text: string): boolean {
 const VAGUE_KEEP =
   /^(keep\s+)?(things?|everything|all|stuff|it|them)?\s*(the\s+)?same$|^(keep things same|keep things the same|same things|things same)$/i;
 const OFF_KEEP = /\b(weather|nice day|sunny day|pizza|football|lunch|weekend)\b/i;
+const OFF_TOPIC = /\b(pizza|football|lunch|weekend)\b/i;
+const WEATHER = /\b(weather|nice day|sunny day)\b/i;
+const ONLY_LIKES =
+  /^(?:i think\s+)?(?:the\s+|all\s+|a\s+)?(?:\w+\s+)?(?:plants?|leaf|leaves|pondweed|enzymes?|sugar|potato|potatoes)\s+(?:really\s+)?(?:likes?|loves?|enjoys?|wants?)\b/i;
 const DUMMY_REASON = /^(i\s+)?(like|love|want|need)?\s*(it|this|them)?\.?$|^(i like it|because i like it|it is nice|it's nice|its nice|cool|fun|good)\.?$/i;
 const VAGUE_STEP =
   /^(write what happened|look at it( again)?|do the experiment( and look at it)?|see what happens|watch it|record the result)\.?$/i;
@@ -299,6 +357,41 @@ export function dummyReason(text: string): boolean {
 
 export function vagueStep(text: string): boolean {
   return VAGUE_STEP.test(normalise(text).replace(/[.!?]+$/g, ''));
+}
+
+/** Everyday chat that has nothing to do with any of these practicals. Weather is fine next to a topic word. */
+export function offTopic(text: string, namesTopic: boolean): boolean {
+  return OFF_TOPIC.test(text) || (WEATHER.test(text) && !namesTopic);
+}
+
+/** "Plants like light" and similar. It says what a plant likes, not what a test shows. */
+export function onlySaysLikes(text: string): boolean {
+  return ONLY_LIKES.test(normalise(text));
+}
+
+/** Naming words only. Words that can join or tell (is, more, makes, gives, no) are left out on purpose. */
+const NAMING_WORDS = new Set(
+  ('light lamp sunlight dark foil aluminium aluminum leaf leaves plant plants pondweed elodea starch iodine oxygen gas ' +
+    'bubble bubbles chlorophyll carbon dioxide co2 photosynthesis glucose alcohol ethanol water temperature heat enzyme ' +
+    'enzymes catalase amylase peroxide hydrogen potato liver foam sugar salt particle particles beaker thermometer ' +
+    'cotton wool insulation newspaper stopwatch time colour color blue black brown green white tile splint funnel')
+    .split(' '),
+);
+const FACTOR_WORD = /\b(light|lamp|sunlight|dark|foil|chlorophyll|carbon dioxide|co2|temperature|heat)\b/i;
+const RESULT_WORD = /\b(starch|oxygen|bubbles?|foam)\b/i;
+const NAMES_A_READING = /\b(colour|color|time|temperature|blue|black|brown)\b/i;
+
+/**
+ * A row of key words with nothing that joins them, such as "starch leaf light".
+ * A hypothesis or a step must say something, so any such row is a list. A variable or a reason is
+ * often just a name ("leaf starch colour"), so there it takes a cause and a result side by side.
+ */
+export function bareWordList(kind: AnswerBox['kind'], text: string): boolean {
+  if (/[=→>]/.test(text)) return false;
+  const words = normalise(text).split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.length < 2 || !words.every((w) => NAMING_WORDS.has(w))) return false;
+  if (kind === 'hypothesis' || kind === 'step') return true;
+  return words.length >= 3 && FACTOR_WORD.test(text) && RESULT_WORD.test(text) && !NAMES_A_READING.test(text);
 }
 
 /** Core items this practical cannot run without. Safety kit alone is not enough. */

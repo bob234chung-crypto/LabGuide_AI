@@ -3,13 +3,14 @@ import type { AppStage, ChatMessage, ChatRequest, HintChoice, TutorReply } from 
 import { api } from '../api';
 import { applyCopiedSentence } from '../copyAnswer';
 import { useSession, errorMessage } from '../session';
-import { AiBadge, DemoBadge, ErrorState, Icon, RulesBadge } from './ui';
+import { AiBadge, CheckedByBadge, DemoBadge, ErrorState, Icon, RulesBadge } from './ui';
 import { useRequestGate } from '../hooks';
 import { refreshProviderStatus, usesRealAi, useProviderStatus } from '../providerStatus';
 
 /** Says honestly who wrote each reply. Only real DeepSeek replies get the AI label. */
 function ReplyLabel({ m }: { m: TutorReply }) {
   if (m.choices?.length) return m.demo ? <DemoBadge /> : null;
+  if (m.checkedBy) return <CheckedByBadge by={m.checkedBy} />;
   if (m.provider === 'deepseek') return <AiBadge />;
   if (m.provider === 'rules') return <RulesBadge />;
   if (m.fallback === 'budget') return <DemoBadge text="Demo mode – daily AI limit reached" />;

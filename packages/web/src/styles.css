@@ -260,7 +260,11 @@ input[type='checkbox'] { width: 24px; height: 24px; accent-color: var(--teal); f
 .box-ok {
   margin: 0.45rem 0 0; font-weight: 700; color: var(--teal-dark);
 }
-.box-result { margin-top: 0.45rem; }
+.issue.box-result { margin-top: 0.45rem; flex-direction: column; align-items: stretch; gap: 0.4rem; }
+.box-result .card-hint { margin-top: 0; }
+.box-judge { margin: 0.35rem 0 0; }
+.box-judge .badge-ai { white-space: normal; }
+.badge-ai svg { flex: none; }
 .card-hint {
   margin-top: 0.55rem; padding: 0.6rem 0.7rem; border: 2px solid var(--amber-line);
   border-radius: 10px; background: #fff; display: grid; gap: 0.45rem;

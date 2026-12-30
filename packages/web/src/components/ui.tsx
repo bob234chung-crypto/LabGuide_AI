@@ -68,6 +68,21 @@ export function RulesBadge() {
   );
 }
 
+const CHECKED_BY = {
+  ai: { text: 'Checked by DeepSeek AI', title: 'The DeepSeek AI model judged this answer. LabGuide wrote these words.' },
+  rules: { text: 'Checked by LabGuide rules', title: "LabGuide's fixed rules judged this answer, not an AI." },
+  both: { text: 'Checked by DeepSeek AI and LabGuide rules', title: 'The label on each card says who judged it.' },
+};
+
+/** Says who judged an answer: the AI, LabGuide's fixed rules, or some cards each. */
+export function CheckedByBadge({ by }: { by: keyof typeof CHECKED_BY }) {
+  return (
+    <span className={by === 'rules' ? 'badge-ai badge-rules' : 'badge-ai'} title={CHECKED_BY[by].title}>
+      <Icon name="check" size={13} /> {CHECKED_BY[by].text}
+    </span>
+  );
+}
+
 const REVIEW_NOTES: Record<NonNullable<StageReview['fallbackReason']>, string> = {
   not_configured: 'Checked with LabGuide’s built-in checks (Demo mode – no AI tutor on this server).',
   budget: 'The AI tutor has reached today’s limit, so LabGuide used its built-in checks instead.',
@@ -105,7 +120,7 @@ export function ReviewFeedback({ review }: { review: StageReview }) {
           {review.feedbackQuestions.map((q) => <li key={q}>{q}</li>)}
         </ul>
         <p className="hint-text" style={{ margin: '0.4rem 0 0' }}>
-          {review.source === 'ai' ? <AiBadge text="Checked by the AI tutor (DeepSeek)" /> : <RulesBadge />}{' '}
+          <CheckedByBadge by={review.source === 'ai' ? 'ai' : 'rules'} />{' '}
           {review.fallbackReason && REVIEW_NOTES[review.fallbackReason]}
         </p>
       </div>

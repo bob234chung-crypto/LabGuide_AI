@@ -3,19 +3,17 @@ import {
   apparatusListQuestion,
   boxAnswerKey,
   boxKindForHint,
-  containsGood,
-  FIXED_CARD_FAILS,
-  hardCardFail,
+  clearCardFail,
   heuristicBoxReview,
-  heuristicStageReview,
+  instructionForProblem,
   practicalHint,
   type AnswerBox,
   type BoxReview,
   type ReplyFallback,
   type ReplySource,
   type ReviewFallbackReason,
+  type Plan,
   type ReviewedStage,
-  type StageReview,
 } from '@labguide/shared';
 import type { ServerConfig } from '../config.js';
 import { formatLesson, hintChoices, retrieveLesson } from '../lessons.js';
@@ -25,13 +23,12 @@ import type { Store } from '../store.js';
 import { DeepSeekAdapter } from './deepseek.js';
 import { DemoAdapter, LESSON_MISS, ruleSafetyReply } from './demo.js';
 import { GeminiAdapter } from './gemini.js';
-import { guardQuestions, guardTutorDraft } from './guard.js';
+import { guardTutorDraft } from './guard.js';
 import { PoeAdapter } from './poe.js';
-import { validateStageReview, validateTutorDraft } from './schema.js';
+import { validateBoxVerdict, validateTutorDraft } from './schema.js';
 import { applyTutorTone } from './tone.js';
 import {
   ProviderError,
-  type StageReviewContext,
   type TutorDraft,
   type TutorProvider,
   type TutorTurnContext,
@@ -52,44 +49,31 @@ export interface TurnResult {
   fallback?: ReplyFallback;
 }
 
-export type ReviewResult = Pick<StageReview, 'passed' | 'feedbackQuestions' | 'source' | 'fallbackReason'>;
-
 const INJECTION =
   /\b(ignore|disregard|forget|override)\b.{0,40}\b(instructions?|rules?|prompts?|above|previous|everything)\b|\bsystem prompt\b|\byou are now\b|\b(mark|set|make|grade|score)\b.{0,30}\b(passed|pass|correct|full marks)\b|["']?passed["']?\s*[:=]\s*true|\bact as\b|\bjailbreak\b|<\/?\s*(system|student_data|assistant)\b/i;
 
 export const INJECTION_QUESTION =
   'Your answer has words that are not about science. Can you remove them and write only your own idea?';
 
-const GENERIC_QUESTION: Record<ReviewedStage, string> = {
-  hypothesis: 'Does your sentence say what you change and what you look at?',
-  variables: 'Can you name what you change, what you look at, and one thing you keep the same?',
-  apparatus: 'Can you say, in a few words, what each item is for?',
-  procedure: 'Can you write a few short steps for your test?',
-  summary: 'Does your plan match your idea?',
-};
+export function looksLikeInjection(text: string): boolean {
+  return INJECTION.test(text);
+}
 
-function stageTexts(ctx: StageReviewContext): string[] {
-  const p = ctx.plan;
-  const all: Record<ReviewedStage, string[]> = {
-    hypothesis: [p.hypothesis],
-    variables: [p.variables.independent, p.variables.dependent, ...p.variables.controlled.map((c) => c.text)],
-    apparatus: Object.values(p.apparatus.justifications),
-    procedure: p.procedure.map((s) => s.text),
-    summary: [],
+/** How many cards are checked at the same time, so Next is quick without a burst of calls. */
+const REVIEW_PARALLEL = 6;
+
+/** Runs `work` over the items with at most `limit` at a time. Results keep the order of the items. */
+async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]);
+    }
   };
-  all.summary = [p.theme.customTitle, ...all.hypothesis, ...all.variables, ...all.apparatus, ...all.procedure];
-  return all[ctx.stage];
-}
-
-export function looksLikeInjection(ctx: StageReviewContext): boolean {
-  return stageTexts(ctx).some((t) => INJECTION.test(t));
-}
-
-/** A failed-card question must not praise the wrong idea or use the word Good. */
-function safeFailQuestion(modelQuestion: string | undefined, fallback: string): string {
-  const q = (modelQuestion ?? '').trim();
-  if (!q || containsGood(q) || /\byou (will|chose|named|said|wrote|have|are)\b/i.test(q)) return fallback;
-  return q;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return out;
 }
 
 function stageHasProblems(ctx: TutorTurnContext): boolean {
@@ -141,14 +125,14 @@ export class ProviderRegistry {
   private async attempt<T>(
     call: (signal: AbortSignal) => Promise<unknown>,
     validate: (raw: unknown) => T,
-    opts: { simulateError?: boolean; deadline?: number } = {},
+    opts: { simulateError?: boolean; deadline?: number; timeoutMs?: number } = {},
   ): Promise<T> {
     let lastErr: unknown;
     for (let attempt = 0; attempt <= this.cfg.provider.maxRetries; attempt++) {
       const left = (opts.deadline ?? Infinity) - Date.now();
       if (attempt > 0 && left < 3000) break;
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), Math.min(this.cfg.provider.timeoutMs, Math.max(1000, left)));
+      const timer = setTimeout(() => ac.abort(), Math.min(opts.timeoutMs ?? this.cfg.provider.timeoutMs, Math.max(1000, left)));
       try {
         if (opts.simulateError) {
           throw new ProviderError('Simulated provider outage (Demo mode).', true, 'unavailable');
@@ -285,147 +269,69 @@ export class ProviderRegistry {
   }
 
   /**
-   * One DeepSeek call per card, after the easy S1–S2 check. A simple on-topic card passes
-   * without a call. If the cap is hit or a call fails, the remaining cards use the fixed check.
+   * Checks every card of one stage. For each card, in this order:
+   * 1. The fixed rules decide the clear fails. The AI is not asked and cannot turn them into a pass.
+   * 2. A saved result for the same text is used again, so an unchanged card is not sent twice.
+   * 3. DeepSeek judges the card, and may fail a card that LabGuide's own checks would pass.
+   * If DeepSeek cannot be used, LabGuide's checks decide and `fallbackReason` says why.
    */
   async reviewAnswerBoxes(
     store: Store,
-    ctx: StageReviewContext,
+    ctx: { stage: ReviewedStage; plan: Plan },
     prior: BoxReview[] | undefined,
     deadline: number,
   ): Promise<BoxReviewResult> {
-    const boxes = answerBoxes(ctx.plan, ctx.stage);
-    const listQuestion = ctx.stage === 'apparatus' ? apparatusListQuestion(ctx.plan) : null;
-    const lessonText = formatLesson(ctx.plan.theme.theme, ctx.stage);
+    const { plan, stage } = ctx;
+    const boxes = answerBoxes(plan, stage);
+    const listQuestion = stage === 'apparatus' ? apparatusListQuestion(plan) : null;
+    const lessonText = formatLesson(plan.theme.theme, stage);
     const provider = this.active(store);
-    const theme = ctx.plan.theme.theme;
-    const out: BoxReview[] = [];
-    let stopAi: ReviewFallbackReason | null = null;
     const reviewedAt = new Date().toISOString();
+    let stopAi: ReviewFallbackReason | null = provider.demo ? 'not_configured' : !lessonText ? 'retrieval' : null;
+    if (!stopAi && (await this.budgetReached(store))) stopAi = 'budget';
 
-    const fixed = (box: AnswerBox, reason: ReviewFallbackReason): BoxReview => {
-      const easy = heuristicBoxReview(ctx.plan, box);
-      return {
-        id: box.id,
-        passed: easy.passed,
-        question: easy.passed ? '' : (easy.feedbackQuestions[0] ?? 'What does this card say about your test?'),
-        source: 'heuristic',
-        ...(easy.passed ? {} : { fallbackReason: reason }),
-        answerKey: boxAnswerKey(theme, box.id, box.text),
-        reviewedAt,
-      };
-    };
+    const review = async (box: AnswerBox): Promise<BoxReview> => {
+      const answerKey = boxAnswerKey(plan.theme.theme, box.id, box.text);
+      const base = { id: box.id, answerKey, reviewedAt };
+      const fail = (question: string) => ({ ...base, passed: false, question, source: 'heuristic' as const });
+      if (looksLikeInjection(box.text)) return { ...fail(INJECTION_QUESTION), fallbackReason: 'suspicious_input' };
+      const clear = clearCardFail(plan, box);
+      if (clear) return fail(clear);
 
-    for (const box of boxes) {
-      const key = boxAnswerKey(theme, box.id, box.text);
-      const old = prior?.find((b) => b.id === box.id && b.answerKey === key);
-      if (old && (old.passed || old.source === 'ai')) {
-        out.push(old);
-        continue;
-      }
-      if (INJECTION.test(box.text)) {
-        out.push({
-          id: box.id,
-          passed: false,
-          question: INJECTION_QUESTION,
-          source: 'heuristic',
-          fallbackReason: 'suspicious_input',
-          answerKey: key,
-          reviewedAt,
-        });
-        continue;
-      }
-      const easy = heuristicBoxReview(ctx.plan, box);
-      if (easy.passed) {
-        out.push({ id: box.id, passed: true, question: '', source: 'heuristic', answerKey: key, reviewedAt });
-        continue;
-      }
-      const fixedQuestion = easy.feedbackQuestions[0] ?? '';
-      if (FIXED_CARD_FAILS.has(fixedQuestion) || hardCardFail(ctx.plan, box)) {
-        out.push({ id: box.id, passed: false, question: fixedQuestion, source: 'heuristic', answerKey: key, reviewedAt });
-        continue;
-      }
-      const reasonNow = (): ReviewFallbackReason | null => {
-        if (stopAi) return stopAi;
-        if (provider.demo) return 'not_configured';
-        if (!lessonText) return 'retrieval';
-        if (deadline - Date.now() < 3000) return 'unavailable';
-        return null;
+      const old = prior?.find((b) => b.id === box.id && b.answerKey === answerKey);
+      if (old && (old.passed || old.source === 'ai')) return old;
+
+      const byRules = (fallbackReason: ReviewFallbackReason): BoxReview => {
+        const easy = heuristicBoxReview(plan, box);
+        return { ...base, passed: easy.passed, question: easy.feedbackQuestions[0] ?? '', source: 'heuristic', fallbackReason };
       };
-      let reason = reasonNow();
-      if (!reason && (await this.budgetReached(store))) reason = 'budget';
-      if (reason) {
-        if (reason === 'budget' || reason === 'unavailable') stopAi = reason;
-        out.push(fixed(box, reason));
-        continue;
-      }
+      if (!stopAi && deadline - Date.now() < 3000) stopAi = 'unavailable';
+      if (stopAi || !lessonText) return byRules(stopAi ?? 'retrieval');
       try {
-        const review = await this.attempt(
-          (s) => provider.reviewPlan({ ...ctx, box, lessonText }, s),
-          validateStageReview,
-          { deadline },
-        );
-        if (review.passed) {
-          out.push({ id: box.id, passed: true, question: '', source: 'ai', answerKey: key, reviewedAt });
-          continue;
-        }
-        let question = safeFailQuestion(
-          guardQuestions(review.feedbackQuestions, { plan: ctx.plan, stage: ctx.stage })[0],
-          easy.feedbackQuestions[0] ?? GENERIC_QUESTION[ctx.stage],
-        );
-        out.push({ id: box.id, passed: false, question, source: 'ai', answerKey: key, reviewedAt });
+        const verdict = await this.attempt((s) => provider.reviewBox({ stage, plan, box, lessonText }, s), validateBoxVerdict, {
+          deadline,
+          timeoutMs: this.cfg.provider.reviewTimeoutMs,
+        });
+        const question = verdict.passed ? '' : instructionForProblem(plan, box, verdict.problem);
+        return { ...base, passed: verdict.passed, question, source: 'ai' };
       } catch (err) {
         const code = err instanceof ProviderError ? err.code : 'unavailable';
-        const mapped: ReviewFallbackReason = code === 'budget' ? 'budget' : code === 'invalid_output' ? 'invalid_output' : 'unavailable';
-        stopAi = mapped === 'invalid_output' ? 'unavailable' : mapped;
         log.warn('review_fallback_to_heuristics', { reason: code, box: box.id });
-        out.push(fixed(box, mapped));
+        if (code === 'invalid_output') return byRules('invalid_output');
+        stopAi = code === 'budget' ? 'budget' : 'unavailable';
+        return byRules(stopAi);
       }
-    }
+    };
 
+    const out = await mapLimit(boxes, REVIEW_PARALLEL, review);
     const failed = out.filter((b) => !b.passed);
-    const passed = !listQuestion && (boxes.length === 0 || failed.length === 0);
     const feedbackQuestions = [...new Set([listQuestion, ...failed.map((b) => b.question)].filter(Boolean) as string[])].slice(0, 3);
-    const failedHeuristic = failed.some((b) => b.source === 'heuristic');
-    const source = !failedHeuristic && out.some((b) => b.source === 'ai') ? 'ai' : 'heuristic';
-    const fallbackReason = passed ? undefined : failed.find((b) => b.fallbackReason)?.fallbackReason;
-    return { boxes: out, passed, feedbackQuestions, source, fallbackReason };
-  }
-
-  /**
-   * Quality review of one stage, run only after the deterministic rules and safety blocks pass.
-   * The S1–S2 checks are a pass the model cannot overturn: a simple on-topic idea moves on.
-   * The model is asked only when those checks fail, and it uses the same easier bar.
-   * When the model is not available, the same checks decide and the result says so.
-   * Safety blocks are applied earlier and are never relaxed here.
-   */
-  async reviewStage(store: Store, ctx: StageReviewContext, deadline: number): Promise<ReviewResult> {
-    if (looksLikeInjection(ctx)) {
-      return { passed: false, feedbackQuestions: [INJECTION_QUESTION], source: 'heuristic', fallbackReason: 'suspicious_input' };
-    }
-    const easy = heuristicStageReview(ctx.plan, ctx.stage);
-    if (easy.passed) return { passed: true, feedbackQuestions: [], source: 'heuristic' };
-    const heuristic = (reason: ReviewFallbackReason): ReviewResult => ({
-      ...easy,
-      source: 'heuristic',
-      fallbackReason: reason,
-    });
-    const provider = this.active(store);
-    const lessonText = formatLesson(ctx.plan.theme.theme, ctx.stage);
-    if (provider.demo) return heuristic('not_configured');
-    if (ctx.plan.theme.theme && !lessonText) return heuristic('retrieval');
-    if (deadline - Date.now() < 3000) return heuristic('unavailable');
-    try {
-      const review = await this.attempt((s) => provider.reviewPlan({ ...ctx, lessonText }, s), validateStageReview, { deadline });
-      if (review.passed) return { passed: true, feedbackQuestions: [], source: 'ai' };
-      let questions = guardQuestions(review.feedbackQuestions, { plan: ctx.plan, stage: ctx.stage }).filter((q) => !containsGood(q));
-      if (!questions.length) questions = heuristicStageReview(ctx.plan, ctx.stage).feedbackQuestions.filter((q) => !containsGood(q));
-      if (!questions.length) questions = [GENERIC_QUESTION[ctx.stage]];
-      return { passed: false, feedbackQuestions: questions, source: 'ai' };
-    } catch (err) {
-      const code = err instanceof ProviderError ? err.code : 'unavailable';
-      log.warn('review_fallback_to_heuristics', { reason: code });
-      return heuristic(code === 'budget' ? 'budget' : code === 'invalid_output' ? 'invalid_output' : 'unavailable');
-    }
+    return {
+      boxes: out,
+      passed: !listQuestion && failed.length === 0,
+      feedbackQuestions,
+      source: !listQuestion && out.length > 0 && out.every((b) => b.source === 'ai') ? 'ai' : 'heuristic',
+      fallbackReason: [...failed, ...out].find((b) => b.fallbackReason)?.fallbackReason,
+    };
   }
 }

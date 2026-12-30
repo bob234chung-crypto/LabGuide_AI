@@ -16,6 +16,7 @@ import {
   isReviewedStage,
   goodCardReply,
   notYetReply,
+  reviewPassed,
   reviewsNeededFor,
   safetyChecklist,
   sanitizeScene,
@@ -23,11 +24,12 @@ import {
   themeTitle,
   validatePlan,
   PLAN_STAGES,
+  REVIEWED_STAGES,
+  STAGE_TITLES,
   type AppStage,
   type ChatRequest,
   type Diagram,
   type DiagramMethod,
-  type PlanValidation,
   type ProviderStatus,
   type ReviewedStage,
   type Session,
@@ -50,7 +52,7 @@ import { KvError, MemoryKv, UpstashRestKv, type KvClient } from './kv.js';
 import { exampleAnswer } from './examples.js';
 import { SpendMeter } from './spend.js';
 import { log, redactUrl } from './logger.js';
-import { ProviderRegistry } from './providers/registry.js';
+import { INJECTION_QUESTION, looksLikeInjection, ProviderRegistry } from './providers/registry.js';
 import { createOAuthState, createPkcePair } from './providers/poe.js';
 import { ProviderError } from './providers/types.js';
 import { APP_STAGES, BadInput, sanitizeStage } from './sanitize.js';
@@ -205,71 +207,69 @@ export function createApp(
     retrieval: 'The lesson for this practical was not found, so LabGuide used its built-in checks.',
   };
 
+  /** Who judged the cards of one stage, for the label on the tutor message. */
+  function checkedBy(review: StageReview): NonNullable<TutorReply['checkedBy']> {
+    if (review.source === 'ai') return 'ai';
+    return review.boxes?.some((b) => b.source === 'ai') ? 'both' : 'rules';
+  }
+
+  /** Adds the result of a check to the chat. The words are LabGuide's; `checkedBy` says who judged. */
+  function addCheckMessage(s: Session, review: StageReview, text: string): TutorReply {
+    const message: TutorReply = {
+      id: newId('msg'),
+      role: 'tutor',
+      stage: review.stage,
+      kind: review.passed ? 'praise' : 'socratic',
+      text: [text, review.fallbackReason ? REVIEW_FALLBACK_NOTE[review.fallbackReason] : ''].filter(Boolean).join(' '),
+      // The text already gives the first instruction. The list is for the other cards.
+      questions: review.feedbackQuestions.slice(1),
+      demo: false,
+      provider: 'rules',
+      checkedBy: checkedBy(review),
+      createdAt: now(),
+    };
+    s.chat.push(message);
+    return message;
+  }
+
   /**
-   * Reviews one stage (after the rules pass) and stores the verdict on the session. A verdict
-   * for unchanged answers is reused, except a heuristic failure, which is retried in case the AI
-   * is available again. A failed review adds a guiding tutor message (questions, never answers).
+   * The whole plan is ready when all four card stages have passed. Every card in it has already
+   * been judged, so this makes no AI call and cannot disagree with those results.
    */
-  async function reviewStage(req: Request, s: Session, stage: ReviewedStage, validation: PlanValidation, deadline: number) {
+  function reviewSummary(s: Session): Pick<StageReview, 'passed' | 'feedbackQuestions' | 'source' | 'fallbackReason'> {
+    if (looksLikeInjection(s.plan.theme.customTitle)) {
+      return { passed: false, feedbackQuestions: [INJECTION_QUESTION], source: 'heuristic', fallbackReason: 'suspicious_input' };
+    }
+    const stages = REVIEWED_STAGES.filter((st) => st !== 'summary');
+    const open = stages.find((st) => !reviewPassed(s.plan, s.stageReviews, st));
+    const source = stages.every((st) => s.stageReviews?.[st]?.source === 'ai') ? 'ai' : 'heuristic';
+    if (open) return { passed: false, feedbackQuestions: [`Go back to ${STAGE_TITLES[open]} and check your answers there.`], source };
+    return { passed: true, feedbackQuestions: [], source };
+  }
+
+  /**
+   * Reviews one stage (after the plan rules pass) and stores the verdict on the session. A pass
+   * for unchanged answers is reused. After a fail the cards are looked at again, but a card the AI
+   * has already judged is not sent twice. Every fail adds a tutor message with one instruction per
+   * card, never an answer.
+   */
+  async function reviewStage(req: Request, s: Session, stage: ReviewedStage, deadline: number) {
     const answerKey = stageAnswerKey(s.plan, stage);
     const cached = s.stageReviews?.[stage];
-    const perBox = stage !== 'summary';
-    const reuse = !!(cached && cached.answerKey === answerKey && (cached.passed || cached.source === 'ai') && (!perBox || cached.boxes));
     let review: StageReview;
-    let message: TutorReply | null = null;
-    if (reuse && cached) {
+    if (cached?.answerKey === answerKey && cached.passed && stage !== 'summary') {
       review = cached;
-    } else if (perBox) {
-      const result = await providers.reviewAnswerBoxes(db(req), { stage, plan: s.plan, validation }, cached?.boxes, deadline);
-      review = { stage, answerKey, reviewedAt: now(), ...result };
-      s.stageReviews = { ...s.stageReviews, [stage]: review };
-      if (!review.passed) {
-        message = {
-          id: newId('msg'),
-          role: 'tutor',
-          stage,
-          kind: 'socratic',
-          text: [
-            notYetReply(review.feedbackQuestions[0] || 'Look at the card marked Not yet.'),
-            review.fallbackReason ? REVIEW_FALLBACK_NOTE[review.fallbackReason] : '',
-          ]
-            .filter(Boolean)
-            .join(' '),
-          questions: review.feedbackQuestions.filter((q) => !/\bgood\b/i.test(q)),
-          demo: false,
-          provider: review.source === 'ai' ? 'deepseek' : 'rules',
-          createdAt: now(),
-        };
-        s.chat.push(message);
-      }
     } else {
-      const result = await providers.reviewStage(db(req), { stage, plan: s.plan, validation }, deadline);
+      const result = stage === 'summary'
+        ? reviewSummary(s)
+        : await providers.reviewAnswerBoxes(db(req), { stage, plan: s.plan }, cached?.boxes, deadline);
       review = { stage, answerKey, reviewedAt: now(), ...result };
       s.stageReviews = { ...s.stageReviews, [stage]: review };
-      if (!review.passed) {
-        message = {
-          id: newId('msg'),
-          role: 'tutor',
-          stage,
-          kind: 'socratic',
-          text: [
-            notYetReply(review.feedbackQuestions[0] || 'Look at the part of your plan that still needs work.'),
-            review.fallbackReason ? REVIEW_FALLBACK_NOTE[review.fallbackReason] : '',
-          ]
-            .filter(Boolean)
-            .join(' '),
-          questions: review.feedbackQuestions.filter((q) => !/\bgood\b/i.test(q)),
-          demo: false,
-          provider: review.source === 'ai' ? 'deepseek' : 'rules',
-          createdAt: now(),
-        };
-        s.chat.push(message);
-      }
     }
+    if (review.passed) return { review, message: null };
     // Count every failed check, including a repeat of the same answer. Never decrease it.
-    if (!review.passed) {
-      s.failedChecks = { ...s.failedChecks, [stage]: (s.failedChecks?.[stage] ?? 0) + 1 };
-    }
+    s.failedChecks = { ...s.failedChecks, [stage]: (s.failedChecks?.[stage] ?? 0) + 1 };
+    const message = addCheckMessage(s, review, notYetReply(review.feedbackQuestions[0] || 'Look at the card marked Not yet.'));
     return { review, message };
   }
 
@@ -284,7 +284,7 @@ export function createApp(
     }
     const deadline = Date.now() + AI_WORK_BUDGET_MS;
     for (const stage of reviewsNeededFor(target)) {
-      const { review, message } = await reviewStage(req, s, stage, validation, deadline);
+      const { review, message } = await reviewStage(req, s, stage, deadline);
       if (!review.passed) {
         return {
           ok: false as const,
@@ -492,7 +492,7 @@ export function createApp(
     if (!validation.stages[stage].complete) {
       return res.json({ review: null, ...sessionPayload(s) });
     }
-    const { review, message } = await reviewStage(req, s, stage, validation, Date.now() + AI_WORK_BUDGET_MS);
+    const { review, message } = await reviewStage(req, s, stage, Date.now() + AI_WORK_BUDGET_MS);
     touch(req, s);
     res.json({ review, messages: message ? [message] : [], ...sessionPayload(s) });
   }));
@@ -564,7 +564,7 @@ export function createApp(
       const diagramChecks = s.workingDiagram ? checkDiagram(s.workingDiagram.scene, s.plan) : [];
       // Check my work uses the same card review as Next, so the two cannot disagree.
       if (type === 'check' && isReviewedStage(stage) && stage !== 'summary' && validation.stages[stage].complete) {
-        const { review, message } = await reviewStage(req, s, stage, validation, Date.now() + AI_WORK_BUDGET_MS);
+        const { review, message } = await reviewStage(req, s, stage, Date.now() + AI_WORK_BUDGET_MS);
         let reply = message;
         if (review.passed) {
           const boxes = review.boxes ?? [];
@@ -572,18 +572,7 @@ export function createApp(
             boxes.length === 1
               ? goodCardReply(checkPassKind(stage, boxes[0].id), answerText(s.plan, stage, boxes[0].id))
               : 'Good. Every card on this stage is ready.';
-          reply = {
-            id: newId('msg'),
-            role: 'tutor',
-            stage,
-            kind: 'praise',
-            text,
-            questions: [],
-            demo: false,
-            provider: review.source === 'ai' ? 'deepseek' : 'rules',
-            createdAt: now(),
-          };
-          s.chat.push(reply);
+          reply = addCheckMessage(s, review, text);
         }
         touch(req, s);
         return res.json({ messages: reply ? [reply] : [], ...sessionPayload(s) });

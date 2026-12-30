@@ -3,7 +3,7 @@ import type { ServerConfig } from '../config.js';
 import { poeConfigured } from '../config.js';
 import {
   ProviderError,
-  type PlanReview,
+  type BoxVerdict,
   type ProviderHealth,
   type TutorDraft,
   type TutorProvider,
@@ -64,7 +64,7 @@ export class PoeAdapter implements TutorProvider {
     throw new ProviderError('Poe is not configured on this server.', false, 'not_configured');
   }
 
-  async reviewPlan(): Promise<PlanReview> {
+  async reviewBox(): Promise<BoxVerdict> {
     throw new ProviderError('Poe is not configured on this server.', false, 'not_configured');
   }
 

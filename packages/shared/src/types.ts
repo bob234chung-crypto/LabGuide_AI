@@ -252,6 +252,8 @@ export interface TutorReply {
   /** Missing on replies saved before real providers existed (they were all demo). */
   provider?: ReplySource;
   fallback?: ReplyFallback;
+  /** Set on a card-check result: who judged the cards. The words themselves are LabGuide's. */
+  checkedBy?: 'ai' | 'rules' | 'both';
   /** Hint 3 only: three short choices about this practical. Not sent for other replies. */
   choices?: HintChoice[];
   /** Set when this hint belongs to one answer card, not the whole stage. */
@@ -329,7 +331,9 @@ export interface BoxReview {
   passed: boolean;
   /** One guiding question when the card did not pass. Empty when it passed. */
   question: string;
+  /** 'ai' = DeepSeek judged this card; 'heuristic' = LabGuide's fixed rules did. */
   source: 'ai' | 'heuristic';
+  /** Set when the rules had to stand in for the AI check. Missing when a fixed rule decided on purpose. */
   fallbackReason?: ReviewFallbackReason;
   /** Fingerprint of this card's text. A result only counts while the text is unchanged. */
   answerKey: string;
@@ -341,7 +345,7 @@ export interface StageReview {
   passed: boolean;
   /** Socratic questions only. Never the answer. At most 3. */
   feedbackQuestions: string[];
-  /** 'ai' = the AI reviewed it (after the rules passed); 'heuristic' = LabGuide's stricter built-in checks. */
+  /** 'ai' = DeepSeek judged every card; 'heuristic' = LabGuide's fixed rules judged at least one. */
   source: 'ai' | 'heuristic';
   fallbackReason?: ReviewFallbackReason;
   /** Fingerprint of the answers that were reviewed. A review only counts while the answers are unchanged. */
