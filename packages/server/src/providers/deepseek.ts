@@ -299,6 +299,8 @@ export class DeepSeekAdapter implements TutorProvider {
           max_tokens: maxTokens,
           // The same answer should get the same verdict every time.
           temperature: purpose === 'review' ? 0 : 0.3,
+          // On by default for this model. It would use up the small output limit before the answer.
+          thinking: { type: 'disabled' },
           response_format: { type: 'json_object' },
           stream: false,
         }),

@@ -19,17 +19,17 @@ type Reply = { status?: number; content?: unknown; usage?: { prompt_tokens: numb
 
 /** A fake DeepSeek: records every request and answers from a queue (default: a safe Socratic reply). */
 function fakeDeepSeek() {
-  const calls: { url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens: number }; auth: string }[] = [];
+  const calls: { url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens: number; thinking?: { type: string } }; auth: string }[] = [];
   const queue: Reply[] = [];
   /** `judge` answers the card checks by their text, because they run at the same time. */
-  const state: { healthy: boolean; judge?: (text: string, label: string) => Reply } = { healthy: true };
+  const state: { healthy: boolean; models: string[]; judge?: (text: string, label: string) => Reply } = { healthy: true, models: ['deepseek-flash', 'deepseek-v4-pro'] };
   const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     const auth = String((init?.headers as Record<string, string>)?.authorization ?? '');
     if (u === 'https://api.deepseek.com/models') {
-      return state.healthy ? json(200, { data: [{ id: 'deepseek-chat' }] }) : json(503, {});
+      return state.healthy ? json(200, { object: 'list', data: state.models.map((id) => ({ id })) }) : json(503, {});
     }
     calls.push({ url: u, body: JSON.parse(String(init?.body)), auth });
     const sent = calls[calls.length - 1].body.messages;
@@ -152,7 +152,8 @@ describe('DeepSeek tutor turns', () => {
     const [call] = c.ds.completions();
     expect(call.url).toBe('https://api.deepseek.com/chat/completions');
     expect(call.auth).toBe(`Bearer ${KEY}`);
-    expect(call.body.model).toBe('deepseek-chat');
+    expect(call.body.model).toBe('deepseek-flash');
+    expect(call.body.thinking).toEqual({ type: 'disabled' });
     expect(call.body.max_tokens).toBeLessThanOrEqual(350);
     expect(call.body.messages[0].role).toBe('system');
     expect(call.body.messages[0].content).toMatch(/at most 3 questions/);
@@ -802,7 +803,7 @@ describe('provider status in Settings', () => {
     await c.init();
     const s = (await c.agent.get('/api/settings/provider')).body;
     expect(s).toMatchObject({ activeProvider: 'deepseek', demoMode: false });
-    expect(s.deepseek).toMatchObject({ state: 'connected', configuredOnServer: true, model: 'deepseek-chat', dailyCapUsd: 1 });
+    expect(s.deepseek).toMatchObject({ state: 'connected', configuredOnServer: true, model: 'deepseek-flash', dailyCapUsd: 1 });
     expect(s.deepseek.label).toMatch(/Connected \(configured on the server\)/);
     expect(JSON.stringify(s)).not.toContain(KEY);
 
@@ -812,6 +813,12 @@ describe('provider status in Settings', () => {
     const d = (await down.agent.get('/api/settings/provider')).body;
     expect(d.deepseek.state).toBe('configured_unreachable');
     expect(JSON.stringify(d)).not.toMatch(/Connected/);
+
+    // DeepSeek answers, but no longer offers the configured model.
+    const retired = makeClient();
+    retired.ds.state.models = ['deepseek-v4-pro'];
+    await retired.init();
+    expect((await retired.agent.get('/api/settings/provider')).body.deepseek.state).toBe('configured_unreachable');
   });
 });
 

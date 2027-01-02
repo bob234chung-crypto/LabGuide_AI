@@ -165,7 +165,13 @@ export function createApp(
   });
 
   const api = express.Router();
-  api.use(rateLimit(backend, { capacity: 240, refillPerSec: 6, key: (req) => `ip:${req.ip}` }));
+  // A whole school can share one address. 30 students who each save once a second send 1200 requests in 40 s.
+  api.use(rateLimit(backend, { capacity: 1800, refillPerSec: 45, key: (req) => `ip:${req.ip}` }));
+  // One address must not fill the store with new anonymous students.
+  const newStudentLimit = rateLimit(backend, { capacity: 240, refillPerSec: 6, key: (req) => `new:${req.ip}` });
+  api.use((req, res, next) =>
+    readStudentCookie(cfg, req.cookies?.[STUDENT_COOKIE]) ? next() : newStudentLimit(req, res, next),
+  );
   api.use(scope);
   api.use(studentAuth(cfg));
   api.use(rateLimit(backend, { capacity: 180, refillPerSec: 5, key: (req) => `stu:${req.studentId}` }));
@@ -462,10 +468,12 @@ export function createApp(
     res.json(sessionPayload(s));
   });
 
+  /** Actions that can call the AI. Kept low per address, because new cookies would get round the per-student limits. */
+  const aiLimit = rateLimit(backend, { capacity: 300, refillPerSec: 7.5, key: (req) => `ai:${req.ip}` });
   const reviewLimit = rateLimit(backend, { capacity: 40, refillPerSec: 1, key: (req) => `review:${req.studentId}` });
 
   /** Moving between stages. Moving forward past a reviewed stage runs (or reuses) its quality review. */
-  api.put('/sessions/:id/progress', reviewLimit, wrap(async (req, res) => {
+  api.put('/sessions/:id/progress', aiLimit, reviewLimit, wrap(async (req, res) => {
     const s = ownedSession(req, res);
     if (!s) return;
     const target = String(req.body?.currentStage ?? '') as AppStage;
@@ -483,7 +491,7 @@ export function createApp(
   }));
 
   /** Quality review of one stage without moving (default: the whole plan). */
-  api.post('/sessions/:id/review', reviewLimit, wrap(async (req, res) => {
+  api.post('/sessions/:id/review', aiLimit, reviewLimit, wrap(async (req, res) => {
     const s = ownedSession(req, res);
     if (!s) return;
     const stage = String(req.body?.stage ?? 'summary');
@@ -523,6 +531,7 @@ export function createApp(
 
   api.post(
     '/sessions/:id/chat',
+    aiLimit,
     rateLimit(backend, { capacity: 20, refillPerSec: 0.5, key: (req) => `chat:${req.studentId}` }),
     wrap(async (req, res) => {
       const s = ownedSession(req, res);

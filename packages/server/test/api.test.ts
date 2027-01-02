@@ -310,3 +310,57 @@ describe('tutor output schema', () => {
     expect(validateTutorDraft({ kind: 'hint', text: '<b>Hi</b>', questions: [] }).text).toBe('Hi');
   });
 });
+
+describe('limits for one network address', () => {
+  /** Many students behind one school address: one app, one IP, separate cookies. */
+  async function classroom(size: number) {
+    const { app } = createApp({ store: new Store(null) });
+    return Promise.all(
+      Array.from({ length: size }, async () => {
+        const agent = request.agent(app);
+        const me = await agent.get('/api/me');
+        const csrf = ([] as string[]).concat(me.headers['set-cookie']).find((c) => c.startsWith('lg_csrf='))!.split(';')[0].split('=')[1];
+        const send = (method: 'put' | 'post', url: string, body: object) => agent[method](url).set('x-csrf-token', csrf).send(body);
+        const id = (await send('post', '/api/sessions', {})).body.session.id as string;
+        return { app, agent, send, id };
+      }),
+    );
+  }
+
+  it('lets a class of 30 start and save often at the same time', async () => {
+    const students = await classroom(30);
+    const codes = await Promise.all(
+      students.map(async (s) => {
+        const own: number[] = [];
+        for (let i = 0; i < 20; i++) own.push((await s.send('put', `/api/sessions/${s.id}/stages/hypothesis`, { value: `idea ${i}` })).status);
+        return own;
+      }),
+    );
+    expect(codes.flat()).toHaveLength(600);
+    expect(codes.flat().every((c) => c === 200)).toBe(true);
+  }, 30_000);
+
+  it('still limits AI actions from one address, even with many cookies', async () => {
+    const students = await classroom(25);
+    const codes = await Promise.all(
+      students.map(async (s) => {
+        const own: number[] = [];
+        for (let i = 0; i < 18; i++) own.push((await s.send('post', `/api/sessions/${s.id}/chat`, { type: 'hint', stage: 'theme' })).status);
+        return own;
+      }),
+    );
+    expect(codes.flat().filter((c) => c === 200).length).toBeGreaterThanOrEqual(300);
+    expect(codes.flat()).toContain(429);
+    // Work can still be saved.
+    expect((await students[0].send('put', `/api/sessions/${students[0].id}/stages/hypothesis`, { value: 'my idea' })).status).toBe(200);
+  }, 30_000);
+
+  it('limits new anonymous students from one address without locking out the others', async () => {
+    const [known] = await classroom(1);
+    const codes: number[] = [];
+    for (let i = 0; i < 8; i++) codes.push(...(await Promise.all(Array.from({ length: 50 }, async () => (await request(known.app).get('/api/me')).status))));
+    expect(codes.slice(0, 200).every((c) => c === 200)).toBe(true);
+    expect(codes).toContain(429);
+    expect((await known.agent.get('/api/me')).status).toBe(200);
+  }, 30_000);
+});

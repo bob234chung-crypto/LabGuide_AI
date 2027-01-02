@@ -73,7 +73,7 @@ export function Settings() {
             <div className="status-row">
               <strong>Current provider:</strong>{' '}
               {status.activeProvider === 'deepseek'
-                ? `DeepSeek (${status.deepseek.model ?? 'deepseek-chat'})`
+                ? `DeepSeek (${status.deepseek.model ?? 'deepseek-flash'})`
                 : status.activeProvider === 'demo'
                   ? 'Demo tutor (simulated)'
                   : status.activeProvider}

@@ -64,7 +64,7 @@ export interface ServerConfig {
 export type ProviderName = 'demo' | 'poe' | 'gemini' | 'deepseek';
 export const PROVIDER_ALLOWLIST: readonly ProviderName[] = ['demo', 'poe', 'gemini', 'deepseek'];
 export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com' as const;
-export const DEEPSEEK_MODEL = 'deepseek-chat' as const;
+export const DEEPSEEK_MODEL = 'deepseek-flash' as const;
 
 function env(name: string): string | null {
   const v = process.env[name];
@@ -128,7 +128,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         model: DEEPSEEK_MODEL,
         maxTokensTurn: 350,
         maxTokensReview: 40,
-        // Above DeepSeek's published deepseek-chat prices (cache-miss input, output), so the cap errs on the safe side.
+        // Above DeepSeek's published deepseek-flash peak prices (cache-miss input, output), so the cap errs on the safe side.
         priceInPerM: 0.6,
         priceOutPerM: 2.0,
       },

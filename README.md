@@ -6,7 +6,7 @@ Safety, Summary), then build a 2D sectional diagram on a drag-and-drop canvas an
 as PNG or PDF.
 
 **AI tutor:** when `DEEPSEEK_API_KEY` is set on the server, tutor replies and stage quality
-reviews come from DeepSeek (`deepseek-chat`) through the LabGuide server, labelled
+reviews come from DeepSeek (`deepseek-flash`) through the LabGuide server, labelled
 "AI tutor (DeepSeek)". Without the key, everything runs in **Demo mode**: replies come from
 deterministic templates and nothing is sent to any provider. The Poe connection is always
 simulated, and Gemini is a stub.
@@ -136,8 +136,9 @@ File: `packages/server/src/providers/deepseek.ts` (`DeepSeekAdapter`), with the 
 `providers/guard.ts` and `providers/schema.ts`, and the spend cap in `src/spend.ts`.
 
 - **Provider choice:** DeepSeek is used when `DEEPSEEK_API_KEY` exists on the server, otherwise
-  Demo. The URL (`https://api.deepseek.com`) and model (`deepseek-chat`) are fixed in
-  `config.ts`. The admin API can still force `demo`.
+  Demo. The URL (`https://api.deepseek.com`) and model (`deepseek-flash`) are fixed in
+  `config.ts`. Its thinking mode is turned off in each request. Settings says Connected only when
+  DeepSeek's model list has this name, so update the name when DeepSeek retires it. The admin API can still force `demo`.
 - **Calls:** OpenAI-compatible Chat Completions with JSON output, one retry, a 10 s timeout for
   tutor replies and 6 s for box checks, 350/40 output-token limits, and logs that record only status codes, token counts and timing.
 - **Prompts:** server-only. Student text goes inside a JSON `<student_data>` block that the
@@ -264,7 +265,7 @@ return 404.
   emails or school IDs are collected. A nickname (max 24 characters) is optional.
 - CSRF: double-submit token (`lg_csrf` cookie plus `x-csrf-token` header) on all state-changing routes.
 - CORS: exact-origin allowlist, credentials only for allowed origins. helmet sets a strict CSP.
-- Rate limits: token buckets per IP, per student and per chat, plus a daily turn budget. Request bodies are limited to 100 kB.
+- Rate limits: per IP (1800 requests in 40 s, enough for a class of 30 on one school address), per student and per chat, plus a daily turn budget. Actions that can call the AI (300 in 40 s) and new anonymous students (240 in 40 s) have their own lower limits per IP. Request bodies are limited to 100 kB.
 - Ownership checks on every session and diagram route. A missing or foreign resource gets 404.
 - Logs are redacted: no chat text, plan text, cookies or tokens.
 - Retention: sessions, diagrams and chats are purged 30 days after last activity (checked hourly
